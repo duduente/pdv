@@ -1,5 +1,5 @@
 import type { CashExpense, CashSale, PaymentMethod } from '@/types';
-import { isDateInReportPeriod, type ReportPeriod } from '@/lib/criticalFlows';
+import { calculateProfitSummary, isDateInReportPeriod, type ReportPeriod } from '@/lib/criticalFlows';
 import type { FinanceBill } from '@/lib/storeFinances';
 
 export interface FinancialStatementEntry {
@@ -53,6 +53,8 @@ export function buildFinancialStatement({
   const cashExpenseTotal = sumAmount(periodExpenses, (expense) => expense.amount);
   const storeBillPaymentsTotal = sumAmount(periodStoreBillPayments, (bill) => bill.amount);
   const kitoBillPaymentsTotal = sumAmount(periodKitoBillPayments, (bill) => bill.amount);
+  const profit = calculateProfitSummary(periodSales, periodExpenses);
+  const deliveryProfit = calculateProfitSummary(periodSales.filter((sale) => sale.origin === 'delivery'), []);
   const rows: FinancialStatementEntry[] = [
     ...periodSales.map((sale) => ({
       id: `sale:${sale.id}`,
@@ -98,5 +100,10 @@ export function buildFinancialStatement({
     kitoBillPaymentsTotal,
     totalOutflows: cashExpenseTotal + storeBillPaymentsTotal + kitoBillPaymentsTotal,
     balance: grossRevenue - cashExpenseTotal - storeBillPaymentsTotal - kitoBillPaymentsTotal,
+    knownProductCost: profit.knownProductCost,
+    itemsWithoutCost: profit.itemsWithoutCost,
+    deliveryProductCost: deliveryProfit.knownProductCost,
+    deliveryItemsWithoutCost: deliveryProfit.itemsWithoutCost,
+    estimatedResult: Math.round((profit.estimatedProfit - storeBillPaymentsTotal - kitoBillPaymentsTotal) * 100) / 100,
   };
 }

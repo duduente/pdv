@@ -1,19 +1,12 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { getCorsHeaders } from './cors.ts';
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': Deno.env.get('APP_ORIGIN') ?? 'http://localhost:8080',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
-
-function respond(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
+Deno.serve(async (request) => {
+  const corsHeaders = getCorsHeaders(request.headers.get('Origin'), Deno.env.get('APP_ORIGIN'));
+  const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   });
-}
-
-Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (request.method !== 'POST') return respond({ error: 'Method not allowed' }, 405);
 

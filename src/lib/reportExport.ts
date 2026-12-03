@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import type { AuditEvent, CashExpense, CashMovement, CashSale } from '@/types';
 import { calculateEmployeeSettlement, type EmployeeConsumption, type EmployeeProfile } from '@/lib/employeeSettlement';
+import { calculateProfitSummary } from '@/lib/criticalFlows';
 
 export interface FinancialReportExportData {
   establishmentName: string;
@@ -11,6 +12,7 @@ export interface FinancialReportExportData {
   movements: CashMovement[];
   auditEvents: AuditEvent[];
   deliveryRows: { name: string; deliveries: number; total: number }[];
+  deliveryEnabled: boolean;
   profit: {
     revenue: number;
     knownProductCost: number;
@@ -72,21 +74,27 @@ export async function createFinancialReportWorkbook(data: FinancialReportExportD
   workbook.subject = `${data.periodLabel} · ${data.periodDescription}`;
   workbook.title = `Relatório financeiro - ${data.establishmentName}`;
 
+  const deliveryProfit = calculateProfitSummary(data.sales.filter((sale) => sale.origin === 'delivery'), []);
   const summary = workbook.addWorksheet('Resumo');
   formatRows(summary, ['Indicador', 'Valor'], [
     ['Estabelecimento', data.establishmentName],
     ['Período', data.periodLabel],
     ['Referência', data.periodDescription],
     ['Faturamento', data.profit.revenue],
-    ['Custo conhecido dos produtos', data.profit.knownProductCost],
+    ['CMV conhecido dos produtos', data.profit.knownProductCost],
     ['Despesas', data.profit.expenseTotal],
     ['Lucro estimado', data.profit.estimatedProfit],
     ['Margem estimada (%)', data.profit.marginPercent],
     ['Linhas de venda sem custo', data.profit.itemsWithoutCost],
-    ['Observação', 'Estimativa parcial quando faltam custos; não inclui impostos, tarifas ou folha.'],
+    ['Observação', 'Estimativa parcial quando faltam custos; compras lançadas como despesas podem duplicar custos.'],
+    ...(data.deliveryEnabled ? [
+      ['CMV conhecido de delivery e retirada', deliveryProfit.knownProductCost],
+      ['Linhas de delivery e retirada sem custo', deliveryProfit.itemsWithoutCost],
+    ] : []),
   ]);
   [5, 6, 7, 8].forEach((row) => { summary.getCell(`B${row}`).numFmt = '"R$" #,##0.00;[Red]-"R$" #,##0.00'; });
   summary.getCell('B9').numFmt = '0.00"%"';
+  if (data.deliveryEnabled) summary.getCell('B12').numFmt = '"R$" #,##0.00;[Red]-"R$" #,##0.00';
 
   const sales = workbook.addWorksheet('Vendas');
   formatRows(sales, ['Data', 'ID', 'Origem', 'Itens', 'Quantidade de itens', 'Faturamento', 'Custo conhecido', 'Lucro bruto estimado', 'Itens sem custo cadastrado', 'Pagamento', 'Status', 'Motivo do estorno'], data.sales.map((sale) => {
@@ -136,9 +144,11 @@ export async function createFinancialReportWorkbook(data: FinancialReportExportD
   ]));
   movements.getColumn(4).numFmt = '"R$" #,##0.00;[Red]-"R$" #,##0.00';
 
-  const deliveries = workbook.addWorksheet('Entregadores');
-  formatRows(deliveries, ['Entregador', 'Entregas', 'Faturamento'], data.deliveryRows.map((row) => [row.name, row.deliveries, row.total]));
-  deliveries.getColumn(3).numFmt = '"R$" #,##0.00;[Red]-"R$" #,##0.00';
+  if (data.deliveryEnabled) {
+    const deliveries = workbook.addWorksheet('Entregadores');
+    formatRows(deliveries, ['Entregador', 'Entregas', 'Faturamento'], data.deliveryRows.map((row) => [row.name, row.deliveries, row.total]));
+    deliveries.getColumn(3).numFmt = '"R$" #,##0.00;[Red]-"R$" #,##0.00';
+  }
 
   const history = workbook.addWorksheet('Histórico');
   formatRows(history, ['Data', 'Tipo', 'ID', 'Ação', 'Responsável', 'Detalhes'], data.auditEvents.map((event) => [

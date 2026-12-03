@@ -44,6 +44,7 @@ it('commits delivery payment, order status and employee commission together', as
   fixtures.values = {
     'cash-register:store': { activeSessionId: 'session', sessions: [{ id: 'session' }], sales: [], movements: [] },
     'employee-roster:store': [{ id: 'employee', name: 'Pessoa teste', commissionPercent: 10, active: true }],
+    'menu-items:store': [{ id: 'p', name: 'Produto', price: 10, unitCost: 4 }],
     'menu-orders:store': [{
       id: 'order', establishmentId: 'store', channel: 'delivery', status: 'pending', deliveryStatus: 'dispatched',
       orderType: 'pickup', customerName: 'Cliente', items: [{ productId: 'p', name: 'Produto', price: 10, quantity: 1 }],
@@ -67,7 +68,7 @@ it('commits delivery payment, order status and employee commission together', as
   const operations = fixtures.commit.mock.calls[0][1];
   expect(operations).toHaveLength(3);
   expect(operations.find((entry) => entry.snapshot.key === 'cash-register:store')?.value).toMatchObject({
-    sales: [{ employeeId: 'employee', employeeCommissionPercent: 10, total: 10 }],
+    sales: [{ employeeId: 'employee', employeeCommissionPercent: 10, total: 10, items: [{ unitCost: 4 }] }],
   });
   expect(operations.find((entry) => entry.snapshot.key === 'menu-orders:store')?.value).toMatchObject([{ id: 'order', status: 'paid', deliveryStatus: 'finalized' }]);
   expect(operations.find((entry) => entry.snapshot.key === 'employee-roster:store')?.write).toBe(false);

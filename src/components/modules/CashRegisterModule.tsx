@@ -32,6 +32,7 @@ import {
 import { ChartTypeSelector } from '@/components/ChartTypeSelector';
 import type { ChartType } from '@/components/ChartTypeSelector';
 import { PaymentDialog } from '@/components/modules/PaymentDialog';
+import { PaginationControls, usePagination } from '@/components/PaginationControls';
 import { AuditHistory } from '@/components/modules/AuditHistory';
 import { appendAuditEvent, createAuditEvent } from '@/lib/auditLog';
 import { employeeSaleAttribution, type EmployeeRosterEntry } from '@/lib/employeeSettlement';
@@ -415,7 +416,7 @@ export function CashRegisterModule({ mode = 'cash' }: { mode?: 'cash' | 'reports
 
   if (mode === 'reports') {
     if (!canViewReports) return null;
-    return <ReportsTab establishmentName={selectedEstablishment.name} sales={register.sales} movements={register.movements} expenses={register.expenses ?? []} auditEvents={register.auditEvents ?? []} orders={orders} drivers={drivers} canManageSales={canViewSales} onCancelSale={cancelSale} onDeleteSale={deleteSale} />;
+    return <ReportsTab establishmentName={selectedEstablishment.name} modules={selectedEstablishment.modules} sales={register.sales} movements={register.movements} expenses={register.expenses ?? []} auditEvents={register.auditEvents ?? []} orders={orders} drivers={drivers} canManageSales={canViewSales} onCancelSale={cancelSale} onDeleteSale={deleteSale} />;
   }
 
   return (
@@ -531,15 +532,22 @@ function PaymentBreakdown({ sales }: { sales: CashSale[] }) {
   );
 }
 
-function SourceBreakdown({ sales }: { sales: CashSale[] }) {
-  const origins: SaleOrigin[] = ['agendamento', 'cardapio', 'delivery', 'produto_estoque', 'comanda', 'avulso'];
+function SourceBreakdown({ sales, modules }: { sales: CashSale[]; modules: Record<ModuleKey, boolean> }) {
+  const origins: SaleOrigin[] = [
+    ...(modules.agendamento ? ['agendamento' as const] : []),
+    ...(modules.cardapio ? ['cardapio' as const] : []),
+    ...(modules.delivery ? ['delivery' as const] : []),
+    ...(modules.estoque ? ['produto_estoque' as const] : []),
+    ...(modules.comandas ? ['comanda' as const] : []),
+    'avulso',
+  ];
   return (
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       {origins.map((origin) => {
         const total = sales
           .filter((sale) => sale.status !== 'cancelled' && (sale.origin ?? 'produto_estoque') === origin)
           .reduce((sum, sale) => sum + sale.total, 0);
-        return <Metric key={origin} icon={Receipt} label={SOURCE_LABELS[origin]} value={money(total)} />;
+        return <Metric key={origin} icon={Receipt} label={origin === 'cardapio' ? 'Cardápio' : SOURCE_LABELS[origin]} value={money(total)} />;
       })}
     </div>
   );
@@ -621,6 +629,9 @@ function SalesTab({
   const subtotal = Math.round(cart.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100) / 100;
   const serviceCharge = origin === 'comanda' && includeServiceCharge ? Math.round(subtotal * 0.1 * 100) / 100 : 0;
   const total = Math.round((subtotal + serviceCharge) * 100) / 100;
+  const serviceProfessional = modules.employees
+    ? employeeRoster.find((employee) => employee.active && employee.id === selectedEmployeeId)?.name
+    : selectedProfessional;
 
   const addItem = (item: SaleItem) => {
     if (origin === 'produto_estoque') {
@@ -675,7 +686,12 @@ function SalesTab({
     setSelectedCommandId(command.id);
     setCommandVersion(JSON.stringify(command));
     setIncludeServiceCharge(false);
-    setCart(command.items);
+    setCart(command.items.map((item) => ({
+      ...item,
+      unitCost: item.unitCost ?? (item.productId.startsWith('menu:')
+        ? menuItems.find((menuItem) => `menu:${menuItem.id}` === item.productId)?.unitCost
+        : undefined),
+    })));
   };
 
   const addOrderToCart = (order: MenuOrder) => {
@@ -706,7 +722,9 @@ function SalesTab({
     }
     if (!session) { toast.error('Abra o caixa antes de registrar vendas'); return; }
     if (!cart.length) { toast.error('Adicione produtos à venda'); return; }
-    if (origin === 'agendamento' && !selectedProfessional) { toast.error('Selecione o profissional que realizou o serviço'); return; }
+    if (origin === 'agendamento' && !serviceProfessional) {
+      toast.error(modules.employees ? 'Selecione o funcionário responsável pela venda' : 'Selecione o profissional que realizou o serviço'); return;
+    }
     if (origin === 'produto_estoque' && !modules.estoque) { toast.error('O módulo de estoque não está ativo'); return; }
     if (origin === 'cardapio' && !modules.cardapio) { toast.error('O módulo de cardápio não está ativo'); return; }
     if (origin === 'agendamento' && !modules.agendamento) { toast.error('O módulo de agendamento não está ativo'); return; }
@@ -731,6 +749,10 @@ function SalesTab({
       attribution = employeeSaleAttribution(selectedEmployeeId, employeeRoster);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Não foi possível registrar a comissão.');
+      return false;
+    }
+    if (origin === 'agendamento' && !serviceProfessional) {
+      toast.error(modules.employees ? 'Selecione o funcionário responsável pela venda' : 'Selecione o profissional que realizou o serviço');
       return false;
     }
     if (origin === 'produto_estoque' && cart.some((item) => {
@@ -764,7 +786,7 @@ function SalesTab({
       id: createId(), establishmentId, sessionId: session.id, createdAt: new Date().toISOString(),
       ...attribution,
       items: origin === 'agendamento'
-        ? cart.map((item) => ({ ...item, professional: selectedProfessional }))
+        ? cart.map((item) => ({ ...item, professional: serviceProfessional }))
         : cart.map((item) => ({ ...item })),
       total, subtotal, serviceCharge, origin,
       sourceRecordId: origin === 'comanda' ? selectedCommand?.id : cart.length === 1 ? cart[0].sourceRecordId : undefined,
@@ -860,7 +882,7 @@ function SalesTab({
             </div>
           ) : (
             <>
-              {origin === 'agendamento' && (
+              {origin === 'agendamento' && !modules.employees && (
                 <label className="mb-3 block space-y-1 text-sm font-medium">Profissional que realizou o serviço
                   <select value={selectedProfessional} onChange={(event) => setSelectedProfessional(event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm font-normal" required>
                     <option value="">Selecione o profissional</option>
@@ -1092,6 +1114,7 @@ function MovementsTab({
   const movements = [...register.movements].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const expenses = [...(register.expenses ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const paymentMethodOptions = PAYMENT_METHODS;
+  const expensesPage = usePagination(expenses);
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(260px,0.7fr)_1.3fr]">
@@ -1116,12 +1139,13 @@ function MovementsTab({
         <Card className="p-5"><h2 className="mb-3 font-semibold">Histórico de movimentações</h2><MovementList movements={movements} /></Card>
         <Card className="p-5">
           <h2 className="mb-3 font-semibold">Despesas</h2>
-          {expenses.length ? <div className="divide-y">{expenses.map((expense) => (
+          {expenses.length ? <div className="divide-y">{expensesPage.pageItems.map((expense) => (
             <div key={expense.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
               <div><p className="font-medium">{expense.description}</p><p className="text-xs text-muted-foreground">{expense.category} · {PAYMENT_METHODS.find((option) => option.value === expense.paymentMethod)?.label} · {new Date(expense.createdAt).toLocaleString('pt-BR')} · {expense.recordedBy}</p>{expense.cancelledAt && <p className="text-xs text-destructive">Cancelada · Motivo: {expense.cancellationReason}</p>}</div>
               <div className="flex items-center gap-2"><span className="font-semibold">{money(expense.amount)}</span>{!expense.cancelledAt && <Button type="button" size="sm" variant="outline" onClick={() => cancelExpense(expense)}>Cancelar</Button>}</div>
             </div>
           ))}</div> : <p className="py-6 text-center text-sm text-muted-foreground">Nenhuma despesa registrada.</p>}
+          <PaginationControls pagination={expensesPage} />
         </Card>
       </div>
     </div>
@@ -1129,18 +1153,20 @@ function MovementsTab({
 }
 
 function MovementList({ movements }: { movements: CashMovement[] }) {
+  const pagination = usePagination(movements);
   if (!movements.length) return <p className="py-8 text-center text-sm text-muted-foreground">Nenhuma movimentação registrada.</p>;
-  return <div className="divide-y">{movements.map((movement) => (
+  return <><div className="divide-y">{pagination.pageItems.map((movement) => (
     <div key={movement.id} className={`flex items-center gap-3 py-3 ${movement.cancelledAt ? 'opacity-60' : ''}`}>
       {movement.type === 'supply' ? <ArrowDownCircle className="h-4 w-4 shrink-0 text-emerald-600" /> : <ArrowUpCircle className="h-4 w-4 shrink-0 text-amber-600" />}
     <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{movement.note}</p><p className="text-xs text-muted-foreground">{new Date(movement.createdAt).toLocaleString('pt-BR')}</p>{movement.cancelledAt && <p className="text-xs text-destructive">Cancelada · Motivo: {movement.cancellationReason}</p>}</div>
     <span className={`text-sm font-semibold ${movement.cancelledAt ? 'text-muted-foreground' : movement.type === 'supply' ? 'text-emerald-700' : 'text-amber-700'}`}>{movement.type === 'supply' ? '+' : '−'}{money(movement.amount)}</span>
     </div>
-  ))}</div>;
+  ))}</div><PaginationControls pagination={pagination} /></>;
 }
 
-function ReportsTab({ establishmentName, sales, movements, expenses, auditEvents, orders, drivers, canManageSales, onCancelSale, onDeleteSale }: {
+function ReportsTab({ establishmentName, modules, sales, movements, expenses, auditEvents, orders, drivers, canManageSales, onCancelSale, onDeleteSale }: {
   establishmentName: string;
+  modules: Record<ModuleKey, boolean>;
   sales: CashSale[];
   movements: CashMovement[];
   expenses: CashExpense[];
@@ -1155,12 +1181,24 @@ function ReportsTab({ establishmentName, sales, movements, expenses, auditEvents
   const [referenceDate, setReferenceDate] = useState(() => dateKey(new Date()));
   const [chartType, setChartType] = useState<ChartType>('bar');
   const [exporting, setExporting] = useState<'excel' | 'backup' | null>(null);
+  const [saleStatus, setSaleStatus] = useState<'all' | 'completed' | 'cancelled'>('all');
+  const [saleOrigin, setSaleOrigin] = useState('all');
+  const [salePayment, setSalePayment] = useState('all');
+  const [saleSearch, setSaleSearch] = useState('');
   const periodSales = sales.filter((sale) => isDateInReportPeriod(sale.createdAt, period, referenceDate)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const saleTerm = saleSearch.trim().toLowerCase();
+  const filteredSales = periodSales.filter((sale) => (saleStatus === 'all' || (saleStatus === 'cancelled') === (sale.status === 'cancelled'))
+    && (saleOrigin === 'all' || (sale.origin ?? 'avulso') === saleOrigin)
+    && (salePayment === 'all' || sale.paymentMethod === salePayment)
+    && (!saleTerm || `${sale.commandNumber ?? ''} ${sale.items.map((item) => `${item.name} ${item.professional ?? ''}`).join(' ')}`.toLowerCase().includes(saleTerm)));
+  const salesPagination = usePagination(filteredSales, `${period}|${referenceDate}|${saleStatus}|${saleOrigin}|${salePayment}|${saleTerm}`);
   const periodMovements = movements.filter((movement) => !movement.cancelledAt && isDateInReportPeriod(movement.createdAt, period, referenceDate));
   const periodExpenses = expenses.filter((expense) => isDateInReportPeriod(expense.createdAt, period, referenceDate));
+  const expensesPagination = usePagination(periodExpenses, `${period}|${referenceDate}`);
   const periodAuditEvents = auditEvents.filter((event) => isDateInReportPeriod(event.occurredAt, period, referenceDate));
   const summary = summarize(periodSales);
   const profit = calculateProfitSummary(periodSales, periodExpenses);
+  const deliveryProfit = calculateProfitSummary(periodSales.filter((sale) => sale.origin === 'delivery'), []);
   const chartData = reportChartData(period, referenceDate, periodSales, periodExpenses);
   const pieData = [
     { name: 'Vendas', value: summary.total, color: '#3f7c78' },
@@ -1193,6 +1231,7 @@ function ReportsTab({ establishmentName, sales, movements, expenses, auditEvents
     movements: movements.filter((movement) => isDateInReportPeriod(movement.createdAt, period, referenceDate)),
     auditEvents: periodAuditEvents,
     deliveryRows,
+    deliveryEnabled: modules.delivery,
     profit,
   });
   const exportReport = async (format: 'excel' | 'backup') => {
@@ -1215,19 +1254,19 @@ function ReportsTab({ establishmentName, sales, movements, expenses, auditEvents
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">Relatório de caixa</h2><p className="text-sm text-muted-foreground">{PERIOD_LABELS[period]} · {periodDescription(period, referenceDate)}</p></div><div className="flex flex-wrap items-center gap-3"><PeriodSelector value={period} onChange={setPeriod} referenceDate={referenceDate} onReferenceDateChange={setReferenceDate} /><Button type="button" variant="outline" onClick={() => void exportReport('backup')} disabled={exporting !== null}><Download className="mr-2 h-4 w-4" />{exporting === 'backup' ? 'Exportando...' : 'Backup JSON'}</Button><Button type="button" variant="outline" onClick={() => void exportReport('excel')} disabled={exporting !== null}><Download className="mr-2 h-4 w-4" />{exporting === 'excel' ? 'Exportando...' : 'Exportar Excel'}</Button></div></div>
-      <Tabs defaultValue="summary" className="space-y-4">
+      <Tabs key={String(modules.delivery)} defaultValue="summary" className="space-y-4">
         <TabsList className="flex h-auto flex-wrap justify-start" aria-label="Detalhes do relatório de caixa">
           <TabsTrigger value="summary">Resumo e gráfico</TabsTrigger>
           <TabsTrigger value="sales">Vendas</TabsTrigger>
           <TabsTrigger value="expenses">Despesas</TabsTrigger>
           <TabsTrigger value="breakdown">Pagamentos e origens</TabsTrigger>
-          <TabsTrigger value="delivery">Entregas</TabsTrigger>
+          {modules.delivery && <TabsTrigger value="delivery">Entregas</TabsTrigger>}
         </TabsList>
         <TabsContent value="summary" className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-3"><Metric icon={DollarSign} label="Faturamento" value={money(summary.total)} /><Metric icon={Receipt} label="Número de vendas" value={String(summary.count)} /><Metric icon={Wallet} label="Movimentações" value={String(periodMovements.length)} /></div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric icon={TrendingUp} label="Lucro estimado" value={money(profit.estimatedProfit)} />
-        <Metric icon={DollarSign} label="Custo conhecido dos produtos" value={money(profit.knownProductCost)} />
+        <Metric icon={DollarSign} label="CMV conhecido dos produtos" value={money(profit.knownProductCost)} />
         <Metric icon={Wallet} label="Despesas" value={money(profit.expenseTotal)} />
         <Metric icon={BarChart3} label="Margem estimada" value={`${profit.marginPercent.toFixed(2)}%`} />
       </div>
@@ -1236,7 +1275,7 @@ function ReportsTab({ establishmentName, sales, movements, expenses, auditEvents
           Estimativa parcial: {profit.itemsWithoutCost} linha(s) de venda sem custo cadastrado. O cálculo não inclui impostos, taxas de pagamento ou folha.
         </p>
       )}
-        <p className="text-xs text-muted-foreground">Lucro e margem são estimativas: incluem custos cadastrados e despesas lançadas, mas não incluem impostos, tarifas de pagamento ou folha.</p>
+        <p className="text-xs text-muted-foreground">Lucro e margem são estimativas: incluem custos cadastrados e despesas lançadas, mas não incluem impostos, tarifas de pagamento ou folha. Compras de mercadorias lançadas como despesa podem duplicar custos.</p>
       <Card className="p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h3 className="font-semibold">Vendas e despesas no período</h3>
@@ -1287,19 +1326,26 @@ function ReportsTab({ establishmentName, sales, movements, expenses, auditEvents
         <TabsContent value="expenses">
       <Card className="p-5">
         <h3 className="mb-3 font-semibold">Despesas do período</h3>
-        {periodExpenses.length ? <div className="divide-y">{periodExpenses.map((expense) => (
+        {periodExpenses.length ? <div className="divide-y">{expensesPagination.pageItems.map((expense) => (
           <div key={expense.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
             <div><p className="font-medium">{expense.description}</p><p className="text-xs text-muted-foreground">{expense.category} · {new Date(expense.createdAt).toLocaleString('pt-BR')} · {expense.recordedBy}</p>{expense.cancelledAt && <p className="text-xs text-destructive">Cancelada · Motivo: {expense.cancellationReason}</p>}</div>
             <p className={`font-semibold ${expense.cancelledAt ? 'text-muted-foreground line-through' : ''}`}>{money(expense.amount)}</p>
           </div>
         ))}</div> : <p className="py-4 text-center text-sm text-muted-foreground">Nenhuma despesa neste período.</p>}
+        <PaginationControls pagination={expensesPagination} />
       </Card>
         </TabsContent>
         <TabsContent value="breakdown" className="space-y-4">
       <Card className="p-5"><h3 className="mb-4 font-semibold">Por forma de pagamento</h3><PaymentBreakdown sales={periodSales} /></Card>
-      <Card className="space-y-4 p-5"><h3 className="font-semibold">Por origem</h3><SourceBreakdown sales={periodSales} /></Card>
+      <Card className="space-y-4 p-5"><h3 className="font-semibold">Por origem</h3><SourceBreakdown sales={periodSales} modules={modules} /></Card>
         </TabsContent>
-        <TabsContent value="delivery">
+       {modules.delivery && <TabsContent value="delivery" className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Metric icon={DollarSign} label="Faturamento · delivery e retirada" value={money(deliveryProfit.revenue)} />
+        <Metric icon={Receipt} label="CMV conhecido · delivery e retirada" value={money(deliveryProfit.knownProductCost)} />
+        <Metric icon={TrendingUp} label="Resultado bruto estimado" value={money(deliveryProfit.estimatedProfit)} />
+      </div>
+      <p className="text-sm text-muted-foreground">{deliveryProfit.itemsWithoutCost} linha(s) de delivery/retirada sem custo. O resultado bruto não inclui despesas, impostos ou custos de entrega; compras de mercadorias lançadas como despesas podem duplicar custos no resultado geral.</p>
       <Card className="p-5">
         <h3 className="mb-3 font-semibold">Delivery por entregador</h3>
         {deliveryRows.length ? <div className="divide-y">
@@ -1311,11 +1357,31 @@ function ReportsTab({ establishmentName, sales, movements, expenses, auditEvents
           ))}
         </div> : <p className="py-4 text-center text-sm text-muted-foreground">Nenhuma entrega paga neste período.</p>}
       </Card>
-        </TabsContent>
+        </TabsContent>}
         <TabsContent value="sales">
       <Card className="p-5">
         <h3 className="mb-3 font-semibold">Vendas do período</h3>
-        {periodSales.length ? <div className="divide-y">{periodSales.map((sale) => (
+        <div className="mb-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="space-y-1 text-sm font-medium">Situação
+            <select value={saleStatus} onChange={(event) => setSaleStatus(event.target.value as typeof saleStatus)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
+              <option value="all">Todas</option><option value="completed">Concluídas</option><option value="cancelled">Canceladas</option>
+            </select>
+          </label>
+          <label className="space-y-1 text-sm font-medium">Origem
+            <select value={saleOrigin} onChange={(event) => setSaleOrigin(event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
+              <option value="all">Todas</option>
+              {[...new Set(periodSales.map((sale) => sale.origin ?? 'avulso'))].map((origin) => <option key={origin} value={origin}>{origin}</option>)}
+            </select>
+          </label>
+          <label className="space-y-1 text-sm font-medium">Pagamento
+            <select value={salePayment} onChange={(event) => setSalePayment(event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
+              <option value="all">Todos</option>
+              {PAYMENT_METHODS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+          <label className="space-y-1 text-sm font-medium">Buscar<Input value={saleSearch} onChange={(event) => setSaleSearch(event.target.value)} placeholder="Produto, comanda ou profissional" /></label>
+        </div>
+        {filteredSales.length ? <div className="divide-y">{salesPagination.pageItems.map((sale) => (
           <div key={sale.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
             <div>
               <p className="text-sm font-medium">{sale.commandNumber ? `Comanda ${sale.commandNumber} · ` : ''}{sale.items.map((item) => `${item.quantity}× ${item.name}`).join(', ')}</p>
@@ -1333,7 +1399,8 @@ function ReportsTab({ establishmentName, sales, movements, expenses, auditEvents
               </>}
             </div>
           </div>
-        ))}</div> : <p className="py-6 text-center text-sm text-muted-foreground">Nenhuma venda neste período.</p>}
+        ))}</div> : <p className="py-6 text-center text-sm text-muted-foreground">{periodSales.length ? 'Nenhuma venda encontrada para os filtros.' : 'Nenhuma venda neste período.'}</p>}
+        <PaginationControls pagination={salesPagination} />
       </Card>
         </TabsContent>
       </Tabs>

@@ -12,6 +12,7 @@ describe('exportação de relatórios Excel', () => {
     movements: [],
     auditEvents: [],
     deliveryRows: [],
+    deliveryEnabled: true,
     profit: {
       revenue: 0,
       knownProductCost: 0,
@@ -51,6 +52,15 @@ describe('exportação de relatórios Excel', () => {
     expect(sheet?.getCell('H3').value).toBe('Cancelado');
   });
 
+  it('omits delivery-specific report sections when delivery is disabled', async () => {
+    const bytes = await createFinancialReportWorkbook({ ...report, deliveryEnabled: false });
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(bytes);
+    expect(workbook.getWorksheet('Entregadores')).toBeUndefined();
+    expect(workbook.getWorksheet('Resumo')?.getCell('A12').value).toBeNull();
+    expect(workbook.getWorksheet('Vendas')).toBeDefined();
+  });
+
   it('gera planilhas de resumo, vendas, despesas e entregadores', async () => {
     const bytes = await createFinancialReportWorkbook({
       establishmentName: 'Loja Teste',
@@ -63,7 +73,7 @@ describe('exportação de relatórios Excel', () => {
         createdAt: '2026-11-09T12:00:00.000Z',
         items: [{ productId: 'product-1', name: 'Produto', price: 20, unitCost: 8, quantity: 2 }],
         total: 40,
-        origin: 'produto_estoque',
+        origin: 'delivery',
         paymentMethod: 'pix',
         amountReceived: 40,
         change: 0,
@@ -98,6 +108,7 @@ describe('exportação de relatórios Excel', () => {
         summary: 'Venda registrada.',
       }],
       deliveryRows: [{ name: 'Entregador', deliveries: 1, total: 40 }],
+      deliveryEnabled: true,
       profit: {
         revenue: 40,
         knownProductCost: 16,
@@ -119,6 +130,7 @@ describe('exportação de relatórios Excel', () => {
       'Histórico',
     ]);
     expect(workbook.getWorksheet('Resumo')?.getCell('B8').value).toBe(19);
+    expect(workbook.getWorksheet('Resumo')?.getCell('B12').value).toBe(16);
     expect(workbook.getWorksheet('Vendas')?.getCell('G2').value).toBe(16);
     expect(workbook.getWorksheet('Despesas')?.getCell('D2').value).toBe(5);
   });

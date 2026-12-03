@@ -84,4 +84,34 @@ describe('extrato financeiro', () => {
       'sale:sale-today',
     ]);
   });
+
+  it('calculates known CMV and estimated result without changing cash balance', () => {
+    const delivery: CashSale = {
+      ...createSale('delivery', '2026-11-09T10:00:00', 50),
+      origin: 'delivery',
+      items: [
+        { productId: 'item', name: 'Lanche', price: 20, unitCost: 6, quantity: 2 },
+        { productId: 'other', name: 'Outro', price: 5, quantity: 1 },
+        { productId: 'fee', name: 'Entrega', price: 5, unitCost: 0, quantity: 1 },
+      ],
+    };
+    const stock: CashSale = {
+      ...createSale('stock', '2026-11-09T11:00:00', 30),
+      origin: 'produto_estoque',
+      items: [{ productId: 'p', name: 'Produto', price: 30, unitCost: 10, quantity: 1 }],
+    };
+    const statement = buildFinancialStatement({
+      sales: [delivery, stock, { ...delivery, id: 'cancelled', status: 'cancelled' }, { ...stock, id: 'other-day', createdAt: '2026-11-08T10:00:00' }],
+      expenses: [createExpense('expense', '2026-11-09T12:00:00', 10)],
+      storeBills: [createBill('paid', '2026-11-09T13:00:00')],
+      kitoBills: [],
+      period: 'day',
+      referenceDate: '2026-11-09',
+    });
+    expect(statement).toMatchObject({
+      grossRevenue: 80, totalOutflows: 35, balance: 45,
+      knownProductCost: 22, deliveryProductCost: 12,
+      itemsWithoutCost: 1, deliveryItemsWithoutCost: 1, estimatedResult: 23,
+    });
+  });
 });

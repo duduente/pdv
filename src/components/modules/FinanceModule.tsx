@@ -126,6 +126,9 @@ export function FinanceModule() {
   const [paymentType, setPaymentType] = useState<'boleto' | 'pix'>('boleto');
   const [isRecurring, setIsRecurring] = useState(false);
   const [boletoCode, setBoletoCode] = useState('');
+  const [billStatusFilter, setBillStatusFilter] = useState<'all' | 'paid' | 'overdue' | 'week' | 'later'>('all');
+  const [billFromDate, setBillFromDate] = useState('');
+  const [billToDate, setBillToDate] = useState('');
   const [editingBillId, setEditingBillId] = useState<string | null>(null);
   const [billDraft, setBillDraft] = useState<Pick<FinanceBill, 'description' | 'amount' | 'dueDate' | 'boletoCode' | 'paymentType' | 'isRecurring'> | null>(null);
 
@@ -202,6 +205,17 @@ export function FinanceModule() {
 
   const today = new Date();
   const sortedBills = [...finances.bills].sort((first, second) => first.dueDate.localeCompare(second.dueDate));
+  const filteredBills = sortedBills.filter((bill) => {
+    const alert = getBillAlert(bill, today);
+    if (billFromDate && bill.dueDate < billFromDate) return false;
+    if (billToDate && bill.dueDate > billToDate) return false;
+    if (billStatusFilter === 'paid') return alert === 'paid';
+    if (billStatusFilter === 'overdue') return alert === 'overdue' || alert === 'expired';
+    if (billStatusFilter === 'week') return alert === 'due-today' || alert === 'due-soon';
+    if (billStatusFilter === 'later') return alert === 'upcoming';
+    return true;
+  });
+  const hasBillFilters = billStatusFilter !== 'all' || Boolean(billFromDate || billToDate);
   const unpaidAlerts = sortedBills.filter((bill) => ['overdue', 'due-today', 'due-soon', 'expired'].includes(getBillAlert(bill, today)));
   const storeUnpaidTotal = finances.bills
     .filter((bill) => !bill.paidAt)
@@ -465,8 +479,25 @@ export function FinanceModule() {
 
       <section className="space-y-3">
         <h2 className="font-semibold">Boletos e cobranças</h2>
+        <Card className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="space-y-1 text-sm font-medium">Situação
+            <select value={billStatusFilter} onChange={(event) => setBillStatusFilter(event.target.value as typeof billStatusFilter)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
+              <option value="all">Todas</option>
+              <option value="paid">Pagas</option>
+              <option value="overdue">Vencidas</option>
+              <option value="week">Vencem em 7 dias</option>
+              <option value="later">Vencem em mais de 7 dias</option>
+            </select>
+          </label>
+          <label className="space-y-1 text-sm font-medium">Vencimento de<Input type="date" value={billFromDate} onChange={(event) => setBillFromDate(event.target.value)} /></label>
+          <label className="space-y-1 text-sm font-medium">Vencimento até<Input type="date" value={billToDate} onChange={(event) => setBillToDate(event.target.value)} /></label>
+          <div className="flex items-end">
+            <Button type="button" variant="outline" disabled={!hasBillFilters} onClick={() => { setBillStatusFilter('all'); setBillFromDate(''); setBillToDate(''); }}>Limpar filtros</Button>
+          </div>
+        </Card>
         {!sortedBills.length && <Card className="p-6 text-center text-sm text-muted-foreground">Nenhum boleto cadastrado.</Card>}
-        {sortedBills.map((bill) => {
+        {Boolean(sortedBills.length) && !filteredBills.length && <Card className="p-6 text-center text-sm text-muted-foreground">Nenhuma conta encontrada para os filtros selecionados.</Card>}
+        {filteredBills.map((bill) => {
           const alert = getBillAlert(bill, today);
           const isEditing = editingBillId === bill.id && billDraft;
           return (
@@ -567,7 +598,13 @@ export function FinanceModule() {
                 <Card className="p-4"><p className="text-sm text-muted-foreground">Mensalidade/cobranças Kito pagas</p><p className="mt-1 text-xl font-bold">{formatCurrency(financialStatement.kitoBillPaymentsTotal)}</p></Card>
                 <Card className="p-4"><p className="text-sm text-muted-foreground">Total de saídas</p><p className="mt-1 text-xl font-bold text-rose-700">{formatCurrency(financialStatement.totalOutflows)}</p></Card>
                 <Card className="p-4"><p className="text-sm text-muted-foreground">Saldo do período · faturamento menos saídas</p><p className="mt-1 text-xl font-bold">{formatCurrency(financialStatement.balance)}</p></Card>
+                <Card className="p-4"><p className="text-sm text-muted-foreground">CMV conhecido · todas as vendas</p><p className="mt-1 text-xl font-bold">{formatCurrency(financialStatement.knownProductCost)}</p></Card>
+                {selectedEstablishment?.modules.delivery && <Card className="p-4"><p className="text-sm text-muted-foreground">CMV conhecido · delivery e retirada</p><p className="mt-1 text-xl font-bold">{formatCurrency(financialStatement.deliveryProductCost)}</p></Card>}
+                <Card className="p-4"><p className="text-sm text-muted-foreground">Resultado estimado · saldo menos CMV</p><p className="mt-1 text-xl font-bold">{formatCurrency(financialStatement.estimatedResult)}</p></Card>
               </div>
+              <p className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">
+                O CMV usa o custo registrado em cada venda{selectedEstablishment?.modules.delivery ? ', inclusive delivery e retirada' : ''}. {financialStatement.itemsWithoutCost} linha(s) de venda sem custo{selectedEstablishment?.modules.delivery ? ` (${financialStatement.deliveryItemsWithoutCost} em delivery/retirada)` : ''}; o resultado pode estar incompleto. O saldo não desconta CMV, pois não é uma saída de caixa. Se compras de mercadorias estiverem nas despesas ou contas pagas, o resultado estimado pode contar esses custos duas vezes.
+              </p>
 
               <Card className="p-5">
                 <div className="mb-3">

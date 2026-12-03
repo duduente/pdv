@@ -22,7 +22,7 @@ The `admin` / `123` account is only available in local Vite development as a dem
 
 ## User management function
 
-Deploy `supabase/functions/admin-manage-users/` as an Edge Function. Configure its `APP_ORIGIN` secret to the exact deployed frontend origin. Supabase provides the project URL and keys to deployed functions; the `service_role` key must remain server-side. The function validates the caller's access token and either a Super Admin role or store-scoped user-management permission before using its admin client.
+Deploy `supabase/functions/admin-manage-users/` as an Edge Function. Configure its `APP_ORIGIN` secret to the exact deployed frontend origin, or a comma-separated list of exact origins (for example `https://app.example.com,http://localhost:5173`). Include the scheme and port where applicable, without paths or trailing slashes. The function returns only the matching origin in CORS responses; an unlisted origin is not allowed. Redeploy the function after changing its code, and verify CORS from each frontend origin. Supabase provides the project URL and keys to deployed functions; the `service_role` key must remain server-side. The function validates the caller's access token and either a Super Admin role or store-scoped user-management permission before using its admin client.
 
 Apply the migrations in order before deploying frontend changes. Existing store memberships receive full access; store managers can create restricted subusers from **Configurações da loja** through the same Edge Function. The function also supports store-scoped list and removal actions, and checks the caller's `manage-users` permission.
 

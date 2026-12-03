@@ -13,12 +13,22 @@ const fixtures = vi.hoisted(() => ({
   values: {} as Record<string, unknown>,
   setters: {} as Record<string, (value: unknown) => void>,
   tab: 'sales',
+  employeesEnabled: true,
+  deliveryEnabled: true,
+  cardapioEnabled: true,
+  estoqueEnabled: true,
+  comandasEnabled: true,
+  agendamentoEnabled: true,
 }));
 
 vi.mock('@/store', () => ({
   useApp: () => ({ selectedEstablishment: {
     id: 'store', slug: 'test', name: 'Teste',
-    modules: { pdv: true, estoque: true, employees: true, comandas: true, agendamento: true },
+    modules: {
+      pdv: true, estoque: fixtures.estoqueEnabled, employees: fixtures.employeesEnabled,
+      comandas: fixtures.comandasEnabled, agendamento: fixtures.agendamentoEnabled,
+      cardapio: fixtures.cardapioEnabled, delivery: fixtures.deliveryEnabled,
+    },
   } }),
 }));
 vi.mock('@/auth/AuthContext', () => ({
@@ -46,6 +56,12 @@ vi.mock('@/components/modules/PaymentDialog', () => ({
 
 afterEach(() => {
   fixtures.tab = 'sales';
+  fixtures.employeesEnabled = true;
+  fixtures.deliveryEnabled = true;
+  fixtures.cardapioEnabled = true;
+  fixtures.estoqueEnabled = true;
+  fixtures.comandasEnabled = true;
+  fixtures.agendamentoEnabled = true;
   fixtures.setters = {};
   fixtures.commit.mockReset().mockResolvedValue(undefined);
   fixtures.sync.mockClear();
@@ -58,7 +74,7 @@ it('commits a stock sale, movement and employee commission together', async () =
   fixtures.sync.mockClear();
   fixtures.values = {
     'cash-register:store': { activeSessionId: 'session', sessions: [{ id: 'session' }], sales: [], movements: [] },
-    'inventory:store': [{ id: 'p', name: 'Produto teste', price: 10, stock: 5, unit: 'un' }],
+    'inventory:store': [{ id: 'p', name: 'Produto teste', price: 10, unitCost: 4, stock: 5, unit: 'un' }],
     'inventory-movements:store': [],
     'employee-roster:store': [{ id: 'employee', name: 'Pessoa teste', commissionPercent: 10, active: true }],
   };
@@ -86,7 +102,7 @@ it('commits a stock sale, movement and employee commission together', async () =
   const operations = fixtures.commit.mock.calls[0][1];
   expect(operations).toHaveLength(4);
   expect(operations.find((entry) => entry.snapshot.key === 'cash-register:store')?.value).toMatchObject({
-    sales: [{ employeeId: 'employee', employeeCommissionPercent: 10, total: 10 }],
+    sales: [{ employeeId: 'employee', employeeCommissionPercent: 10, total: 10, items: [{ unitCost: 4 }] }],
   });
   expect(operations.find((entry) => entry.snapshot.key === 'inventory:store')?.value).toMatchObject([{ stock: 4 }]);
   expect(operations.find((entry) => entry.snapshot.key === 'inventory-movements:store')?.value).toMatchObject([{ productId: 'p', quantity: 1 }]);
@@ -121,6 +137,7 @@ function setupRecords() {
     'appointments:store': [appointment],
     'services:store': [{ id: 'service', name: 'Corte', price: 10 }],
     'professionals:store': [{ id: 'professional', name: 'Ana' }],
+    'employee-roster:store': [{ id: 'employee', name: 'Ana', commissionPercent: 10, active: true }],
   };
 }
 
@@ -135,6 +152,46 @@ async function click(container: HTMLElement, text: string) {
   if (!button) throw new Error(`Botão não encontrado: ${text}`);
   await act(async () => { button.click(); });
 }
+
+async function selectEmployee(container: HTMLElement) {
+  const select = [...container.querySelectorAll('select')].find((item) => [...item.options].some((option) => option.value === 'employee'));
+  if (!select) throw new Error('Funcionário não encontrado');
+  await act(async () => { select.value = 'employee'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+}
+
+it('uses the employee selected in the sale as the service professional', async () => {
+  setupRecords();
+  const { container, cleanup } = await renderCash();
+  await selectOrigin(container, 'agendamento');
+  expect(container.textContent).not.toContain('Profissional que realizou o serviço');
+  expect(container.textContent).toContain('Funcionário responsável');
+  await click(container, 'Cliente teste');
+  await click(container, 'Informar pagamento');
+  expect(container.textContent).not.toContain('Confirmar teste');
+  await selectEmployee(container);
+  await click(container, 'Informar pagamento');
+  await click(container, 'Confirmar teste');
+  expect(fixtures.commit.mock.calls[0][1].find((entry) => entry.snapshot.key === 'cash-register:store')?.value).toMatchObject({
+    sales: [{ employeeId: 'employee', employeeCommissionPercent: 10, items: [{ professional: 'Ana' }] }],
+  });
+  await cleanup();
+});
+
+it('retains the service professional selector when employees are disabled', async () => {
+  setupRecords();
+  fixtures.employeesEnabled = false;
+  const { container, cleanup } = await renderCash();
+  await selectOrigin(container, 'agendamento');
+  expect(container.textContent).toContain('Profissional que realizou o serviço');
+  expect(container.textContent).not.toContain('Funcionário responsável');
+  await click(container, 'Cliente teste');
+  await click(container, 'Informar pagamento');
+  await click(container, 'Confirmar teste');
+  expect(fixtures.commit.mock.calls[0][1].find((entry) => entry.snapshot.key === 'cash-register:store')?.value).toMatchObject({
+    sales: [{ items: [{ professional: 'Ana' }] }],
+  });
+  await cleanup();
+});
 
 async function selectReportTab(container: HTMLElement, label: string) {
   const tab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((item) => item.textContent === label);
@@ -158,8 +215,69 @@ it('separates report details while retaining the selected period', async () => {
   expect(container.textContent).toContain('Por origem');
   await selectReportTab(container, 'Entregas');
   expect(container.textContent).toContain('Delivery por entregador');
+  expect(container.textContent).toContain('CMV conhecido · delivery e retirada');
   await selectReportTab(container, 'Vendas');
   expect(container.textContent).toContain('Vendas do período');
+  await cleanup();
+});
+
+it('shows only enabled sale origins and hides delivery reports even with historical sales', async () => {
+  setupRecords();
+  fixtures.tab = 'reports';
+  fixtures.deliveryEnabled = false;
+  fixtures.cardapioEnabled = false;
+  fixtures.estoqueEnabled = false;
+  fixtures.comandasEnabled = false;
+  fixtures.values['cash-register:store'] = {
+    activeSessionId: null, sessions: [], movements: [],
+    sales: [{
+      id: 'old-delivery', createdAt: new Date().toISOString(), origin: 'delivery',
+      items: [{ productId: 'item', name: 'Lanche', price: 20, unitCost: 7, quantity: 1 }],
+      total: 20, paymentMethod: 'pix',
+    }],
+  };
+  const { container, cleanup } = await renderCash();
+  expect(container.textContent).not.toContain('Entregas');
+  expect(container.textContent).toContain('20,00');
+  await selectReportTab(container, 'Pagamentos e origens');
+  expect(container.textContent).toContain('Agendamento / serviço');
+  expect(container.textContent).toContain('Venda avulsa');
+  expect(container.textContent).not.toContain('Produto de estoque');
+  expect(container.textContent).not.toContain('Cardápio / comanda');
+  expect(container.textContent).not.toContain('Delivery');
+  expect(container.textContent).not.toContain('Comanda');
+  await cleanup();
+});
+
+it('shows delivery reports and enabled origins when there are no sales', async () => {
+  setupRecords();
+  fixtures.tab = 'reports';
+  const { container, cleanup } = await renderCash();
+  expect(container.textContent).toContain('Entregas');
+  await selectReportTab(container, 'Pagamentos e origens');
+  expect(container.textContent).toContain('Delivery');
+  expect(container.textContent).toContain('Produto de estoque');
+  expect(container.textContent).toContain('Agendamento / serviço');
+  expect(container.textContent).toContain('Cardápio');
+  await selectReportTab(container, 'Entregas');
+  expect(container.textContent).toContain('Nenhuma entrega paga neste período');
+  await cleanup();
+});
+
+it('records menu costs for command items when the sale is paid', async () => {
+  setupRecords();
+  fixtures.values['commands:store'] = [{
+    ...command, items: [{ productId: 'menu:item', name: 'Café', price: 10, quantity: 1 }],
+  }];
+  fixtures.values['menu-items:store'] = [{ id: 'item', name: 'Café', price: 10, unitCost: 3 }];
+  const { container, cleanup } = await renderCash();
+  await selectOrigin(container, 'comanda');
+  await click(container, 'Cobrar comanda');
+  await click(container, 'Informar pagamento');
+  await click(container, 'Confirmar teste');
+  expect(fixtures.commit.mock.calls[0][1].find((entry) => entry.snapshot.key === 'cash-register:store')?.value).toMatchObject({
+    sales: [{ items: [{ productId: 'menu:item', unitCost: 3 }] }],
+  });
   await cleanup();
 });
 
@@ -172,6 +290,7 @@ it.each([
   await selectOrigin(container, origin);
   if (origin === 'comanda') expect(container.textContent).toContain('Comanda 1 · Mesa 4 · Ana');
   await click(container, button);
+  if (origin === 'agendamento') await selectEmployee(container);
   await click(container, 'Informar pagamento');
   await click(container, 'Confirmar teste');
   expect(fixtures.commit).toHaveBeenCalledOnce();
@@ -194,6 +313,7 @@ it.each([
   const { container, cleanup } = await renderCash();
   await selectOrigin(container, origin);
   await click(container, button);
+  if (origin === 'agendamento') await selectEmployee(container);
   await click(container, 'Informar pagamento');
   await act(async () => { fixtures.setters[key](changed); });
   await click(container, 'Confirmar teste');
@@ -282,6 +402,7 @@ it('allows a previously cancelled appointment to be charged again', async () => 
   const { container, cleanup } = await renderCash();
   await selectOrigin(container, 'agendamento');
   await click(container, 'Cliente teste');
+  await selectEmployee(container);
   await click(container, 'Informar pagamento');
   await click(container, 'Confirmar teste');
   expect(fixtures.commit).toHaveBeenCalledOnce();
