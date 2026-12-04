@@ -320,7 +320,12 @@ export async function addSupportMessage(input: {
     attachment: input.attachment ?? null,
   };
   if (!isRemote(input.isDemo) || !supabase) {
-    writeLocal(readLocal().map((conversation) => conversation.id !== input.conversationId
+    const conversations = readLocal();
+    const target = conversations.find((conversation) => conversation.id === input.conversationId);
+    if (!target || target.closedAt || isSupportConversationExpired(target)) {
+      throw new Error('Este atendimento não está disponível para novas mensagens.');
+    }
+    writeLocal(conversations.map((conversation) => conversation.id !== input.conversationId
       ? conversation
       : { ...conversation, updatedAt: message.createdAt, messages: [...conversation.messages, message] }));
     return message;
@@ -559,7 +564,7 @@ const HELP_ANSWERS: HelpAnswer[] = [
       'fechar o caixa no fim do dia', 'terminar o caixa', 'finalizar o caixa', 'bater o caixa',
       'ver se o caixa bateu', 'conferir o dinheiro do caixa',
     ],
-    answer: 'Em Frente de Caixa → Abertura e fechamento, confira o valor esperado, informe o dinheiro contado e feche a sessão. O sistema calcula e registra a diferença entre o esperado e o contado; as sessões anteriores ficam disponíveis para consulta.',
+    answer: 'Em Frente de Caixa → Abertura e fechamento, confira o valor esperado, informe o dinheiro contado e feche a sessão. Antes, finalize ou cancele os pedidos de delivery/retirada e feche as comandas abertas. O sistema calcula e registra a diferença entre o esperado e o contado; as sessões anteriores ficam disponíveis para consulta.',
   },
   {
     keywords: [

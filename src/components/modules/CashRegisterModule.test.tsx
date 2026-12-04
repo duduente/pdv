@@ -4,11 +4,13 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useState, type SetStateAction } from 'react';
 import { CashRegisterModule } from './CashRegisterModule';
+import { toast } from 'sonner';
 import type { PaymentSplit } from '@/types';
 import type { AtomicRecordOperation } from '@/lib/atomicEmployeeRecords';
 
 const fixtures = vi.hoisted(() => ({
   commit: vi.fn<(tenant: string, operations: AtomicRecordOperation[]) => Promise<void>>().mockResolvedValue(undefined),
+  close: vi.fn().mockResolvedValue(undefined),
   sync: vi.fn(),
   values: {} as Record<string, unknown>,
   setters: {} as Record<string, (value: unknown) => void>,
@@ -19,6 +21,7 @@ const fixtures = vi.hoisted(() => ({
   estoqueEnabled: true,
   comandasEnabled: true,
   agendamentoEnabled: true,
+  isDemo: false,
 }));
 
 vi.mock('@/store', () => ({
@@ -32,10 +35,10 @@ vi.mock('@/store', () => ({
   } }),
 }));
 vi.mock('@/auth/AuthContext', () => ({
-  useAuth: () => ({ user: { role: 'super-admin', isDemo: false, id: 'user', displayName: 'Teste' } }),
+  useAuth: () => ({ user: { role: 'super-admin', isDemo: fixtures.isDemo, id: 'user', displayName: 'Teste' } }),
 }));
 vi.mock('@/lib/supabase', () => ({ supabase: {} }));
-vi.mock('@/lib/atomicEmployeeRecords', () => ({ commitEmployeeRecords: fixtures.commit }));
+vi.mock('@/lib/atomicEmployeeRecords', () => ({ commitEmployeeRecords: fixtures.commit, commitCashSessionClose: fixtures.close }));
 vi.mock('recharts', async (importOriginal) => ({
   ...await importOriginal<typeof import('recharts')>(),
   ResponsiveContainer: () => null,
@@ -62,8 +65,10 @@ afterEach(() => {
   fixtures.estoqueEnabled = true;
   fixtures.comandasEnabled = true;
   fixtures.agendamentoEnabled = true;
+  fixtures.isDemo = false;
   fixtures.setters = {};
   fixtures.commit.mockReset().mockResolvedValue(undefined);
+  fixtures.close.mockReset().mockResolvedValue(undefined);
   fixtures.sync.mockClear();
   vi.restoreAllMocks();
 });
@@ -198,6 +203,82 @@ async function selectReportTab(container: HTMLElement, label: string) {
   if (!tab) throw new Error(`Aba não encontrada: ${label}`);
   await act(async () => tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })));
 }
+
+it.each([
+  ['pedido em produção', [{ status: 'pending', deliveryStatus: 'production' }], [], 'pedido(s)'],
+  ['pedido pago em entrega', [{ status: 'paid', deliveryStatus: 'dispatched' }], [], 'pedido(s)'],
+  ['pedido finalizado sem pagamento', [{ status: 'pending', deliveryStatus: 'finalized' }], [], 'pedido(s)'],
+  ['comanda aberta', [], [{ status: 'open' }], 'comanda(s)'],
+])('blocks closing with %s', async (_label, orders, commands, expected) => {
+  fixtures.isDemo = true;
+  fixtures.values = {
+    'cash-register:store': { activeSessionId: 'session', sessions: [{ id: 'session', establishmentId: 'store', openedAt: '2026-01-01T10:00:00Z', openingAmount: 0 }], sales: [], movements: [] },
+    'menu-orders:store': orders,
+    'commands:store': commands,
+  };
+  const error = vi.spyOn(toast, 'error');
+  const { container, cleanup } = await renderCash();
+  await selectReportTab(container, 'Abertura e fechamento');
+  await click(container, 'Fechar caixa');
+  expect(error).toHaveBeenCalledWith(expect.stringContaining(expected));
+  expect(fixtures.commit).not.toHaveBeenCalled();
+  expect(fixtures.close).not.toHaveBeenCalled();
+  expect(container.textContent).toContain('Sessão aberta');
+  await cleanup();
+});
+
+it.each([false, true])('saves closing only after the server confirms it (server rejects: %s)', async (reject) => {
+  fixtures.values = {
+    'cash-register:store': { activeSessionId: 'session', sessions: [{ id: 'session', establishmentId: 'store', openedAt: '2026-01-01T10:00:00Z', openingAmount: 0 }], sales: [], movements: [] },
+    'menu-orders:store': reject ? [] : [{ status: 'pending', deliveryStatus: 'production' }],
+    'commands:store': [{ status: 'paid' }],
+  };
+  const error = vi.spyOn(toast, 'error');
+  const success = vi.spyOn(toast, 'success');
+  if (reject) fixtures.close.mockRejectedValueOnce(new Error('Há pedidos abertos no servidor.'));
+  const { container, cleanup } = await renderCash();
+  await selectReportTab(container, 'Abertura e fechamento');
+  const input = [...container.querySelectorAll('label')].find((label) => label.textContent?.includes('Valor contado'))?.querySelector('input');
+  if (!input) throw new Error('Campo de valor contado não encontrado');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, '100');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click(container, 'Fechar caixa');
+  expect(fixtures.close).toHaveBeenCalledOnce();
+  if (reject) {
+    expect(error).toHaveBeenCalledWith('Há pedidos abertos no servidor.');
+    expect(success).not.toHaveBeenCalled();
+    expect(fixtures.sync).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Sessão aberta');
+  } else {
+    expect(fixtures.close.mock.calls[0][2]).toMatchObject({ activeSessionId: null, sessions: [{ countedCash: 1 }] });
+    expect(fixtures.sync).toHaveBeenCalledOnce();
+    expect(success).toHaveBeenCalledWith('Caixa fechado e fechamento registrado');
+  }
+  await cleanup();
+});
+
+it('allows local closing when orders are completed or cancelled and commands are paid', async () => {
+  fixtures.isDemo = true;
+  fixtures.values = {
+    'cash-register:store': { activeSessionId: 'session', sessions: [{ id: 'session', establishmentId: 'store', openedAt: '2026-01-01T10:00:00Z', openingAmount: 0 }], sales: [], movements: [] },
+    'menu-orders:store': [{ status: 'pending', deliveryStatus: 'cancelled' }, { status: 'paid', deliveryStatus: 'finalized' }, { status: 'paid' }],
+    'commands:store': [{ status: 'paid' }],
+  };
+  const { container, cleanup } = await renderCash();
+  await selectReportTab(container, 'Abertura e fechamento');
+  const input = [...container.querySelectorAll('label')].find((label) => label.textContent?.includes('Valor contado'))?.querySelector('input');
+  if (!input) throw new Error('Campo de valor contado não encontrado');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, '100');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click(container, 'Fechar caixa');
+  expect(container.textContent).toContain('Caixa fechado');
+  expect(fixtures.close).not.toHaveBeenCalled();
+  await cleanup();
+});
 
 it('separates report details while retaining the selected period', async () => {
   setupRecords();

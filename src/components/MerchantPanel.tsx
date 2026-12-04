@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   CalendarClock, UtensilsCrossed, Calculator, Package,
   Settings, Home, ExternalLink, Copy, Check,
-  Upload, ClipboardList, Bike, WalletCards, Users, BarChart3,
+  Upload, ClipboardList, Bike, WalletCards, Users, BarChart3, X,
 } from 'lucide-react';
 import { useApp } from '@/store';
 import { useAuth } from '@/auth/AuthContext';
@@ -34,6 +34,7 @@ import type { AppPermission } from '@/types';
 import { SupportChat } from '@/components/SupportChat';
 import { FinanceModule } from '@/components/modules/FinanceModule';
 import { EmployeesModule } from '@/components/modules/EmployeesModule';
+import { MyConsumptions } from '@/components/modules/MyConsumptions';
 import { OperationalDashboard } from '@/components/modules/OperationalDashboard';
 import { ChartTypeSelector } from '@/components/ChartTypeSelector';
 import type { ChartType } from '@/components/ChartTypeSelector';
@@ -59,7 +60,7 @@ const EMPTY_CASH_REGISTER: CashRegisterData = {
   movements: [],
 };
 
-type MerchantView = 'dashboard' | 'settings' | 'reports' | ModuleKey;
+type MerchantView = 'dashboard' | 'settings' | 'reports' | 'my-consumptions' | ModuleKey;
 type DashboardPeriod = 'day' | 'week' | 'month' | 'year';
 
 const DASHBOARD_PERIOD_LABELS: Record<DashboardPeriod, string> = {
@@ -106,6 +107,8 @@ export function MerchantPanel() {
       ...(settingsAllowed ? ['settings' as const] : []),
       ...((establishment.modules.pdv && hasStorePermission(user, establishment.id, 'pdv-reports'))
         || (establishment.modules.agendamento && hasStorePermission(user, establishment.id, 'agendamento')) ? ['reports' as const] : []),
+      ...(establishment.modules.employees && user?.role === 'merchant' && !user.isDemo
+        && user.establishmentIds.includes(establishment.id) ? ['my-consumptions' as const] : []),
       ...modules,
     ];
     setView((current) => allowedViews.includes(current) ? current : allowedViews[0] ?? 'dashboard');
@@ -126,6 +129,8 @@ export function MerchantPanel() {
   const canViewFinance = est.modules.finance && hasStorePermission(user, est.id, 'finance');
   const canViewCashReports = hasStorePermission(user, est.id, 'pdv-reports');
   const canViewCash = canAccessModule('pdv');
+  const canViewOwnConsumptions = Boolean(est.modules.employees && user?.role === 'merchant' && !user.isDemo
+    && user.establishmentIds.includes(est.id));
   const canViewReports = (est.modules.pdv && canViewCashReports) || (est.modules.agendamento && canAccessModule('agendamento'));
   const copyPublicLink = (type: 'agendar' | 'cardapio') => {
     const link = `${type}/${est.slug}`;
@@ -169,6 +174,7 @@ export function MerchantPanel() {
             onClick={() => setView('dashboard')}
           />}
           {canViewReports && <SidebarItem icon={BarChart3} label={t('Relatórios')} active={view === 'reports'} onClick={() => setView('reports')} />}
+          {canViewOwnConsumptions && <SidebarItem icon={Users} label="Meus consumos" active={view === 'my-consumptions'} onClick={() => setView('my-consumptions')} />}
           {canViewSettings && <SidebarItem
             icon={Settings}
             label={t('Configurações da loja')}
@@ -244,6 +250,7 @@ export function MerchantPanel() {
           </div>}
           {view === 'settings' && canViewSettings && <SettingsView />}
           {view === 'finance' && canViewFinance && <FinanceModule key={est.id} />}
+          {view === 'my-consumptions' && canViewOwnConsumptions && <MyConsumptions key={est.id} tenantId={est.id} demo={false} />}
           {view === 'employees' && est.modules.employees && canAccessModule('employees') && <EmployeesModule key={est.id} />}
           {view === 'agendamento' && canAccessModule('agendamento') && <AppointmentModule key={est.id} />}
           {view === 'cardapio' && canAccessModule('cardapio') && <MenuModule key={est.id} />}
@@ -251,12 +258,12 @@ export function MerchantPanel() {
           {view === 'estoque' && canAccessModule('estoque') && <InventoryModule key={est.id} />}
           {view === 'comandas' && canAccessModule('comandas') && <CommandsModule key={est.id} />}
           {view === 'delivery' && canAccessModule('delivery') && <DeliveryModule key={est.id} />}
-          {!canViewDashboard && !canViewSettings && !canViewFinance && !canViewReports && activeModules.length === 0 && (
+          {!canViewDashboard && !canViewSettings && !canViewFinance && !canViewReports && !canViewOwnConsumptions && activeModules.length === 0 && (
             <Card className="p-6 text-sm text-muted-foreground">{t('Esta conta não tem permissões ativas nesta loja. Solicite acesso ao responsável.')}</Card>
           )}
         </div>
       </main>
-      <SupportChat establishmentId={est.id} establishmentName={est.name} />
+      <SupportChat key={`${est.id}:${user?.id ?? ''}`} establishmentId={est.id} establishmentName={est.name} />
     </div>
   );
 
@@ -449,10 +456,15 @@ export function MerchantPanel() {
                 <Label>{t('Logo / Avatar')}</Label>
                 <div className="flex items-center gap-4">
                   <div
-                    className="flex h-16 w-16 items-center justify-center rounded-xl text-2xl font-bold text-white"
+                    className="relative flex h-16 w-16 items-center justify-center rounded-xl text-2xl font-bold text-white"
                     style={{ backgroundColor: accent }}
                   >
                     {logo ? <img src={logo} alt={`Prévia da foto de ${name}`} className="h-full w-full rounded-xl object-cover" /> : name.charAt(0) || '?'}
+                    {logo && <button type="button" aria-label={t('Remover foto')} title={t('Remover foto')} disabled={uploadingLogo}
+                      className="absolute -right-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full bg-slate-800 text-white shadow transition-all hover:scale-110 hover:bg-red-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 disabled:opacity-50 disabled:hover:scale-100 disabled:hover:bg-slate-800"
+                      onClick={() => setLogo('')}>
+                      <X className="h-4 w-4" />
+                    </button>}
                   </div>
                   <input ref={logoInputRef} type="file" accept="image/*" className="sr-only" onChange={(event) => void chooseLogo(event.target.files?.[0])} />
                   <Button type="button" variant="outline" size="sm" disabled={uploadingLogo} onClick={() => logoInputRef.current?.click()}>
@@ -460,6 +472,7 @@ export function MerchantPanel() {
                     {uploadingLogo ? t('Carregando...') : t('Escolher foto')}
                   </Button>
                 </div>
+                <p className="text-xs text-muted-foreground">{t('Salve as alterações para aplicar à loja.')}</p>
               </div>
 
               <div className="space-y-2">
@@ -492,7 +505,7 @@ export function MerchantPanel() {
                 <p className="text-xs text-muted-foreground">{t('Usado para receber pedidos e avisos de agendamento')}</p>
               </div>
 
-              <Button onClick={saveIdentity}>{t('Salvar alterações')}</Button>
+              <Button onClick={saveIdentity} disabled={uploadingLogo}>{t('Salvar alterações')}</Button>
             </Card>
           </TabsContent>}
           {canEditIdentity && <TabsContent value="public-page" className="mt-0">

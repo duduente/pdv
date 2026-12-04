@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { CurrencyInput } from '@/components/ui/currency-input';
+import { PaginationControls, usePagination } from '@/components/PaginationControls';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
@@ -236,6 +237,9 @@ export function FinanceModule() {
     period,
     referenceDate,
   }), [cashRegister.expenses, cashRegister.sales, finances.bills, kitoBilling.bills, period, referenceDate]);
+  const statementPagination = usePagination(financialStatement.rows, `${establishmentId}|${period}|${referenceDate}`);
+  const billsPagination = usePagination(filteredBills, `${establishmentId}|${billStatusFilter}|${billFromDate}|${billToDate}`);
+  const kitoBillsPagination = usePagination([...kitoBilling.bills].sort((a, b) => a.dueDate.localeCompare(b.dueDate)), establishmentId);
 
   const addBill = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -394,9 +398,7 @@ export function FinanceModule() {
         {!kitoBillingLoading && !kitoBillingError && !kitoBilling.bills.length && (
           <Card className="p-5 text-center text-sm text-muted-foreground">Nenhuma cobrança do Kito foi emitida para esta loja.</Card>
         )}
-        {!kitoBillingLoading && !kitoBillingError && [...kitoBilling.bills]
-          .sort((first, second) => first.dueDate.localeCompare(second.dueDate))
-          .map((bill) => {
+        {!kitoBillingLoading && !kitoBillingError && kitoBillsPagination.pageItems.map((bill) => {
             const alert = getBillAlert(bill, today);
             const billStatus = getCustomerBillStatus(bill, today);
             const paymentOptions = getBillPaymentOptions(bill);
@@ -431,6 +433,7 @@ export function FinanceModule() {
               </Card>
             );
           })}
+          {!kitoBillingLoading && !kitoBillingError && <PaginationControls pagination={kitoBillsPagination} />}
           <Dialog open={Boolean(selectedPayment)} onOpenChange={(open) => { if (!open) setSelectedKitoPayment(null); }}>
             <DialogContent>
               <DialogHeader>
@@ -497,7 +500,7 @@ export function FinanceModule() {
         </Card>
         {!sortedBills.length && <Card className="p-6 text-center text-sm text-muted-foreground">Nenhum boleto cadastrado.</Card>}
         {Boolean(sortedBills.length) && !filteredBills.length && <Card className="p-6 text-center text-sm text-muted-foreground">Nenhuma conta encontrada para os filtros selecionados.</Card>}
-        {filteredBills.map((bill) => {
+        {billsPagination.pageItems.map((bill) => {
           const alert = getBillAlert(bill, today);
           const isEditing = editingBillId === bill.id && billDraft;
           return (
@@ -565,6 +568,7 @@ export function FinanceModule() {
             </Card>
           );
         })}
+        <PaginationControls pagination={billsPagination} />
       </section>
         </TabsContent>
 
@@ -613,7 +617,7 @@ export function FinanceModule() {
                 </div>
                 {financialStatement.rows.length ? (
                   <div className="divide-y">
-                    {financialStatement.rows.map((entry) => (
+                    {statementPagination.pageItems.map((entry) => (
                       <div key={entry.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
@@ -629,6 +633,7 @@ export function FinanceModule() {
                     ))}
                   </div>
                 ) : <p className="py-6 text-center text-sm text-muted-foreground">Nenhuma venda, despesa ou conta paga neste período.</p>}
+                <PaginationControls pagination={statementPagination} />
               </Card>
             </>
           )}

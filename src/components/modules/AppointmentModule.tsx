@@ -17,6 +17,7 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { CurrencyInput } from '@/components/ui/currency-input';
+import { PaginationControls, usePagination } from '@/components/PaginationControls';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
@@ -666,6 +667,7 @@ function CalendarTab() {
     .filter((appointment) => (showHistory || appointment.date === selectedDate))
     .filter((appointment) => !selectedProfessional || appointment.professional === selectedProfessional)
     .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+  const appointmentsPagination = usePagination(visibleAppointments, `${selectedEstablishment?.id}|${showHistory}|${selectedDate}|${selectedProfessional}`);
 
   const startAppointment = () => {
     setCreating(true);
@@ -873,7 +875,7 @@ function CalendarTab() {
           </div>
         </div>
         <div className="space-y-2">
-          {visibleAppointments.map((appointment) => (
+          {(showHistory ? appointmentsPagination.pageItems : visibleAppointments).map((appointment) => (
             <div key={appointment.id} className="flex flex-wrap items-center gap-3 rounded-md border p-3">
               <div className="flex h-12 w-14 shrink-0 flex-col items-center justify-center rounded-md bg-primary text-primary-foreground">
                 <span className="text-lg font-bold">{appointment.time}</span>
@@ -934,6 +936,7 @@ function CalendarTab() {
             </p>
           )}
         </div>
+        {showHistory && <PaginationControls pagination={appointmentsPagination} />}
       </Card>
 
       <Dialog open={draft !== null} onOpenChange={(open) => { if (!open && !saving) { setDraft(null); setCreating(false); } }}>

@@ -47,6 +47,7 @@ vi.mock('@/components/ui/tabs', () => ({
   TabsList: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   TabsTrigger: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
+vi.mock('recharts', async (original) => ({ ...await original<typeof import('recharts')>(), ResponsiveContainer: () => null }));
 
 function field(container: HTMLElement, label: string): HTMLInputElement | HTMLSelectElement {
   const found = [...container.querySelectorAll('label')].find((item) => item.textContent?.startsWith(label));
@@ -159,7 +160,7 @@ describe('employee integration', () => {
       establishmentName: 'Loja teste',
       consumptions: expect.arrayContaining([expect.objectContaining({ consumptionId: 'one' }), expect.objectContaining({ consumptionId: 'two', cancelled: true })]),
     }));
-    await act(async () => { setField(field(container, 'Funcionário'), 'employee'); });
+    await act(async () => { setField(field(container, 'Filtrar funcionário'), 'employee'); });
     fixtures.exportConsumptions.mockRejectedValueOnce(new Error('erro no arquivo'));
     await act(async () => { button(container, 'Exportar Excel').click(); });
     expect(fixtures.exportConsumptions).toHaveBeenLastCalledWith(expect.objectContaining({

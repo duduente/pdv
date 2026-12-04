@@ -149,6 +149,7 @@ describe('getKitoAnswer', () => {
 
   it('covers core cash, sales, reporting and inventory workflows', () => {
     expect(getKitoAnswer('Como faço o fechamento de caixa?')).toContain('valor esperado');
+    expect(getKitoAnswer('Como faço o fechamento de caixa?')).toContain('comandas abertas');
     expect(getKitoAnswer('Como cancelo uma venda?')).toContain('motivo obrigatório');
     expect(getKitoAnswer('Quero ver o lucro do mês')).toContain('custos conhecidos');
     expect(getKitoAnswer('Como ajustar o estoque baixo?')).toContain('Estoque');

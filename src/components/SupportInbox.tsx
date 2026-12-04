@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { SupportAttachmentLink } from '@/components/SupportAttachmentLink';
+import { PaginationControls, usePagination } from '@/components/PaginationControls';
 import { cn } from '@/lib/utils';
 import {
   addSupportMessage,
@@ -83,7 +84,7 @@ export function SupportInbox({ active, onUnreadCountChange }: { active: boolean;
 
   const unreadHumanThreads = useMemo(() => conversations.filter((conversation) => getUnreadSupportCount(conversation) > 0), [conversations]);
   const unreadCount = useMemo(() => conversations.reduce((total, conversation) => total + getUnreadSupportCount(conversation), 0), [conversations]);
-  const selected = conversations.find((conversation) => conversation.id === selectedId) ?? null;
+  const selected = conversations.find((conversation) => conversation.id === selectedId && Boolean(conversation.closedAt) === showFinished) ?? null;
   const selectedConversationId = selected?.id ?? null;
   const selectedClosedAt = selected?.closedAt ?? null;
   const isDrafting = Boolean(draft.trim());
@@ -96,6 +97,7 @@ export function SupportInbox({ active, onUnreadCountChange }: { active: boolean;
     const withHuman = conversations.filter(hasHumanRequest);
     return showFinished ? withHuman.filter(isFinished) : withHuman.filter(isOpen);
   }, [conversations, showFinished]);
+  const finishedPagination = usePagination(filteredConversations, String(showFinished));
 
   useEffect(() => { onUnreadCountChange(unreadCount); }, [onUnreadCountChange, unreadCount]);
 
@@ -205,6 +207,8 @@ export function SupportInbox({ active, onUnreadCountChange }: { active: boolean;
         isDemo: Boolean(user.isDemo),
         conversationId: selected.id,
       });
+      setSelectedId(null);
+      setDraft('');
       await refresh();
       toast.success('Atendimento finalizado.');
     } catch (error) {
@@ -231,7 +235,7 @@ export function SupportInbox({ active, onUnreadCountChange }: { active: boolean;
             type="button"
             variant={!showFinished ? 'default' : 'outline'}
             size="sm"
-            onClick={() => setShowFinished(false)}
+            onClick={() => { setShowFinished(false); setSelectedId(null); setDraft(''); }}
           >
             Em Aberto ({conversations.filter((item) => item.humanRequestedAt && !item.closedAt).length})
           </Button>
@@ -239,7 +243,7 @@ export function SupportInbox({ active, onUnreadCountChange }: { active: boolean;
             type="button"
             variant={showFinished ? 'default' : 'outline'}
             size="sm"
-            onClick={() => setShowFinished(true)}
+            onClick={() => { setShowFinished(true); setSelectedId(null); setDraft(''); }}
           >
             Finalizados ({conversations.filter((item) => item.humanRequestedAt && item.closedAt).length})
           </Button>
@@ -248,13 +252,13 @@ export function SupportInbox({ active, onUnreadCountChange }: { active: boolean;
       <div className="grid min-h-[22rem] md:grid-cols-[minmax(13rem,0.8fr)_minmax(0,1.5fr)]">
         <div className="border-b md:border-b-0 md:border-r">
           <ScrollArea className="h-80 md:h-[25rem]">
-            {filteredConversations.map((conversation) => {
+            {(showFinished ? finishedPagination.pageItems : filteredConversations).map((conversation) => {
               const isUnread = unreadHumanThreads.some((item) => item.id === conversation.id);
               return (
                 <button
                   type="button"
                   key={conversation.id}
-                  onClick={() => setSelectedId(conversation.id)}
+                  onClick={() => { setSelectedId(conversation.id); setDraft(''); }}
                   className={cn('w-full border-b p-4 text-left hover:bg-muted/60', selectedId === conversation.id && 'bg-muted')}
                 >
                   <span className="flex items-center justify-between gap-2">
@@ -269,6 +273,7 @@ export function SupportInbox({ active, onUnreadCountChange }: { active: boolean;
             })}
             {!filteredConversations.length && <p className="p-5 text-sm text-muted-foreground">Nenhum atendimento {showFinished ? 'finalizado' : 'em aberto'}.</p>}
           </ScrollArea>
+          {showFinished && <div className="px-4 pb-4"><PaginationControls pagination={finishedPagination} /></div>}
         </div>
         <div className="flex h-[25rem] max-h-[calc(100vh-12rem)] min-h-0 min-w-0 flex-col">
           {selected ? (

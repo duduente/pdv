@@ -5,7 +5,7 @@ import { hasStorePermission } from '@/auth/permissions';
 import { usePersistentState, syncPersistentState, PERSISTENT_STATE_ERROR_EVENT } from '@/hooks/usePersistentState';
 import { commitEmployeeRecords, type AtomicRecordOperation } from '@/lib/atomicEmployeeRecords';
 import { supabase } from '@/lib/supabase';
-import { calculateEmployeeMonthlySettlement, calculateEmployeeSettlement, employeeSalesFromCashRegister, type EmployeeMonthlySettlement, type EmployeeProfile, type EmployeeRecords, type EmployeeRosterEntry } from '@/lib/employeeSettlement';
+import { calculateEmployeeMonthlySettlement, employeeSalesFromCashRegister, type EmployeeConsumption, type EmployeeMonthlySettlement, type EmployeeProfile, type EmployeeRecords, type EmployeeRosterEntry } from '@/lib/employeeSettlement';
 import { EMPTY_STORE_FINANCES, type StoreFinances } from '@/lib/storeFinances';
 import { writeLocalProfessionalProjection } from '@/lib/localEmployeeIntegration';
 import type { CashRegisterData, InventoryMovement, MenuItem, Product } from '@/types';
@@ -14,10 +14,12 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { CurrencyInput } from '@/components/ui/currency-input';
+import { PaginationControls, usePagination } from '@/components/PaginationControls';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from 'sonner';
-import { Download, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { EmployeeEditDialog } from './EmployeeEditDialog';
+import { ConsumptionReport } from './ConsumptionReport';
 
 const EMPTY_EMPLOYEES: EmployeeRecords = { employees: [], consumptions: [], settlements: [] };
 const EMPTY_REGISTER: CashRegisterData = { activeSessionId: null, sessions: [], sales: [], movements: [] };
@@ -70,7 +72,8 @@ export function EmployeesModule() {
   const [exporting, setExporting] = useState(false);
   const exportingRef = useRef(false);
   const records = finances.employees ?? EMPTY_EMPLOYEES;
-  const visibleConsumptions = records.consumptions.filter((entry) => !selectedId || entry.employeeId === selectedId);
+  const commissionPagination = usePagination(register.sales.filter((sale) => sale.employeeId), establishmentId);
+  const settlementPagination = usePagination(records.settlements.filter((entry) => !selectedId || entry.employeeId === selectedId), `${establishmentId}|${selectedId}`);
   const employee = records.employees.find((entry) => entry.id === selectedId);
   let preview: EmployeeMonthlySettlement | null = null;
   let previewError = '';
@@ -304,7 +307,7 @@ export function EmployeesModule() {
     await commit([{ snapshot: { ...financesSnapshot, value: finances }, value: updatedFinances, write: true }], () => setFinances(updatedFinances));
   };
 
-  const exportConsumptions = async () => {
+  const exportConsumptions = async (visibleConsumptions: EmployeeConsumption[]) => {
     if (!selectedEstablishment || !ready || !visibleConsumptions.length || exportingRef.current) return;
     exportingRef.current = true;
     setExporting(true);
@@ -390,7 +393,9 @@ export function EmployeesModule() {
           </Card>
         </TabsContent>
         <TabsContent value="consumption" className="space-y-4">
-          <Card className="p-4"><form onSubmit={addConsumption} className="grid gap-3 sm:grid-cols-2">
+          <Tabs defaultValue="report">
+          <TabsList><TabsTrigger value="report">Relatório de consumos</TabsTrigger><TabsTrigger value="add">Lançar consumo</TabsTrigger></TabsList>
+          <TabsContent value="add"><Card className="p-4"><form onSubmit={addConsumption} className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-sm">Funcionário<select className={selectClass} value={selectedId} onChange={(event) => setSelectedId(event.target.value)} required><option value="">Selecione</option>{records.employees.filter((entry) => entry.active).map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label>
             <label className="space-y-1 text-sm">Origem<select className={selectClass} value={source} onChange={(event) => { setSource(event.target.value as typeof source); setItemId(''); }}><option value="manual">Manual</option>{canUseStock && <option value="inventory">Estoque</option>}{canUseMenu && <option value="menu">Cardápio</option>}</select></label>
             {source === 'manual' ? <><label className="space-y-1 text-sm">Descrição<Input value={description} onChange={(event) => setDescription(event.target.value)} required /></label><label className="space-y-1 text-sm">Valor unitário<CurrencyInput value={amount} onValueChange={(value) => setAmount(value ?? 0)} /></label></> : <label className="space-y-1 text-sm">Item<select className={selectClass} value={itemId} onChange={(event) => setItemId(event.target.value)} required><option value="">Selecione</option>{(source === 'inventory' ? products : menuItems).map((entry) => <option key={entry.id} value={entry.id}>{entry.name} · {formatCurrency(entry.price)}</option>)}</select></label>}
@@ -398,16 +403,15 @@ export function EmployeesModule() {
             <label className="space-y-1 text-sm">Data<Input type="date" value={consumptionDate} onChange={(event) => setConsumptionDate(event.target.value)} required /></label>
             {source === 'menu' && <p className="text-xs text-muted-foreground">Itens do cardápio não baixam estoque automaticamente.</p>}
             <Button type="submit" disabled={!ready}>Lançar consumo</Button>
-          </form></Card>
-          <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm text-muted-foreground">A planilha inclui os consumos exibidos, inclusive os cancelados.</p><Button type="button" variant="outline" onClick={() => void exportConsumptions()} disabled={!ready || !visibleConsumptions.length || exporting}><Download className="mr-2 h-4 w-4" />{exporting ? 'Exportando...' : 'Exportar Excel'}</Button></div>
-          <Card className="divide-y p-4">{visibleConsumptions.map((entry) => {
-            const net = calculateEmployeeSettlement({ salaryCents: 0, sales: [], consumptions: [entry], cancelledCommissions: [], carriedDebtCents: 0 }).consumptionCents;
-            return <div key={entry.consumptionId} className="flex items-center justify-between gap-3 py-2 text-sm"><div><p>{entry.description} · {entry.createdAt} · {records.employees.find((item) => item.id === entry.employeeId)?.name} {entry.cancelled && '· Cancelado'}</p><p className="text-muted-foreground">{formatCurrency(entry.amountCents / 100)} · desconto {entry.discountPercent}% · líquido {formatCurrency(net / 100)}</p></div>{!entry.cancelled && <Button type="button" size="sm" variant="outline" disabled={!ready} onClick={() => cancelConsumption(entry.consumptionId)}>Cancelar</Button>}</div>;
-          })}{!visibleConsumptions.length && <p className="text-sm text-muted-foreground">Nenhum consumo lançado para a seleção.</p>}</Card>
+          </form></Card></TabsContent>
+          <TabsContent value="report"><ConsumptionReport employees={records.employees} consumptions={records.consumptions} ready={ready} exporting={exporting}
+            onExport={(items) => { void exportConsumptions(items); }} onCancel={(id) => { void cancelConsumption(id); }} /></TabsContent>
+          </Tabs>
         </TabsContent>
         <TabsContent value="commissions" className="space-y-4">
           <Card className="p-4"><p className="text-sm text-muted-foreground">Selecione o funcionário responsável ao registrar a venda no caixa ou finalizar o pagamento do delivery. A comissão usa o percentual registrado no momento da venda.</p>
-            <div className="mt-3 divide-y">{register.sales.filter((sale) => sale.employeeId).map((sale) => <div key={sale.id} className="py-2 text-sm">{records.employees.find((entry) => entry.id === sale.employeeId)?.name ?? 'Funcionário'} · {new Date(sale.createdAt).toLocaleDateString('pt-BR')} · {formatCurrency(sale.total)} · {sale.employeeCommissionPercent}% {sale.status === 'cancelled' && '· Cancelada'}</div>)}</div>
+            <div className="mt-3 divide-y">{commissionPagination.pageItems.map((sale) => <div key={sale.id} className="py-2 text-sm">{records.employees.find((entry) => entry.id === sale.employeeId)?.name ?? 'Funcionário'} · {new Date(sale.createdAt).toLocaleDateString('pt-BR')} · {formatCurrency(sale.total)} · {sale.employeeCommissionPercent}% {sale.status === 'cancelled' && '· Cancelada'}</div>)}</div>
+            <PaginationControls pagination={commissionPagination} />
           </Card>
         </TabsContent>
         <TabsContent value="settlement" className="space-y-4">
@@ -420,7 +424,7 @@ export function EmployeesModule() {
             {preview && <p className="text-sm sm:col-span-2">Salário {formatCurrency(preview.salaryCents / 100)} + comissões {formatCurrency(preview.commissionCents / 100)} − estornos {formatCurrency(preview.cancelledCommissionCents / 100)} − consumos {formatCurrency(preview.consumptionCents / 100)} − saldo anterior {formatCurrency(preview.carriedDebtCents / 100)} = <strong>{formatCurrency(preview.payableCents / 100)} a pagar</strong>. Saldo seguinte: {formatCurrency(preview.nextCarriedDebtCents / 100)}.</p>}
             <p className="text-xs text-muted-foreground sm:col-span-2">Feche somente após o término do mês. O fechamento soma salário e comissões, desconta consumos e transfere eventual saldo negativo ao mês seguinte. A conta gerada fica pendente em Finanças.</p>
           </Card>
-          <Card className="divide-y p-4">{records.settlements.filter((entry) => !selectedId || entry.employeeId === selectedId).map((entry) => <div key={`${entry.employeeId}:${entry.month}`} className="py-3 text-sm"><p className="font-semibold">{records.employees.find((item) => item.id === entry.employeeId)?.name} · {entry.month}</p><p>Salário {formatCurrency(entry.salaryCents / 100)} · Comissões {formatCurrency(entry.commissionCents / 100)} · Estornos {formatCurrency(entry.cancelledCommissionCents / 100)} · Consumos {formatCurrency(entry.consumptionCents / 100)}</p><p>A pagar {formatCurrency(entry.payableCents / 100)} · Saldo para o próximo mês {formatCurrency(entry.nextCarriedDebtCents / 100)}</p></div>)}</Card>
+          <Card className="divide-y p-4">{settlementPagination.pageItems.map((entry) => <div key={`${entry.employeeId}:${entry.month}`} className="py-3 text-sm"><p className="font-semibold">{records.employees.find((item) => item.id === entry.employeeId)?.name} · {entry.month}</p><p>Salário {formatCurrency(entry.salaryCents / 100)} · Comissões {formatCurrency(entry.commissionCents / 100)} · Estornos {formatCurrency(entry.cancelledCommissionCents / 100)} · Consumos {formatCurrency(entry.consumptionCents / 100)}</p><p>A pagar {formatCurrency(entry.payableCents / 100)} · Saldo para o próximo mês {formatCurrency(entry.nextCarriedDebtCents / 100)}</p></div>)}<PaginationControls pagination={settlementPagination} /></Card>
         </TabsContent>
       </Tabs>
       <EmployeeEditDialog

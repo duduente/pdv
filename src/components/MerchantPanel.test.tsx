@@ -6,14 +6,15 @@ import { MerchantPanel } from './MerchantPanel';
 
 const fixtures = vi.hoisted(() => ({
   establishment: {
-    id: 'store', name: 'Teste', owner: 'Teste', slug: 'test', plan: 'teste', theme: {},
+    id: 'store', name: 'Teste', owner: 'Teste', slug: 'test', plan: 'teste', whatsapp: '', theme: { name: 'Teste', logo: '', accentColor: '#4f46e5' },
     modules: { pdv: true, agendamento: true, cardapio: false, estoque: false, comandas: false, delivery: false, finance: false, employees: false },
   },
-  user: { role: 'super-admin', isDemo: true, establishmentPermissions: {} } as {
-    role: 'super-admin' | 'merchant'; isDemo: boolean; establishmentPermissions: Record<string, string[]>;
+  user: { role: 'super-admin', isDemo: true, establishmentPermissions: {}, establishmentIds: [] } as {
+    role: 'super-admin' | 'merchant'; isDemo: boolean; establishmentPermissions: Record<string, string[]>; establishmentIds: string[];
   },
+  updateEstablishment: vi.fn(),
 }));
-vi.mock('@/store', () => ({ useApp: () => ({ selectedEstablishment: fixtures.establishment, viewPublicPage: vi.fn(), updateEstablishment: vi.fn() }) }));
+vi.mock('@/store', () => ({ useApp: () => ({ selectedEstablishment: fixtures.establishment, viewPublicPage: vi.fn(), updateEstablishment: fixtures.updateEstablishment }) }));
 vi.mock('@/auth/AuthContext', () => ({ useAuth: () => ({ user: fixtures.user }) }));
 vi.mock('@/lib/supabase', () => ({ supabase: null }));
 vi.mock('@/hooks/usePersistentState', () => ({
@@ -24,6 +25,7 @@ vi.mock('@/components/UserMenu', () => ({ UserMenu: () => null }));
 vi.mock('@/components/SupportChat', () => ({ SupportChat: () => null }));
 vi.mock('./modules/CashRegisterModule', () => ({ CashRegisterModule: ({ mode }: { mode?: string }) => <div>{mode === 'reports' ? 'Relatório de caixa' : 'Operações do caixa'}</div> }));
 vi.mock('./modules/AppointmentModule', () => ({ AppointmentModule: () => null, AppointmentSettings: () => <div>Horários e serviços de agendamento</div>, ProfessionalRevenueTab: () => <div>Relatório por profissional</div> }));
+vi.mock('./modules/MyConsumptions', () => ({ MyConsumptions: () => <div>Consulta pessoal protegida</div> }));
 vi.mock('recharts', async (original) => ({ ...await original<typeof import('recharts')>(), ResponsiveContainer: () => <div data-testid="chart" /> }));
 
 it('keeps charts out of the dashboard and exposes reports in separate navigation', async () => {
@@ -58,7 +60,7 @@ it('keeps charts out of the dashboard and exposes reports in separate navigation
 });
 
 it('allows a reports-only user to access reports without exposing the cash register', async () => {
-  fixtures.user = { role: 'merchant', isDemo: false, establishmentPermissions: { store: ['pdv-reports'] } };
+  fixtures.user = { role: 'merchant', isDemo: false, establishmentIds: ['store'], establishmentPermissions: { store: ['pdv-reports'] } };
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -70,11 +72,11 @@ it('allows a reports-only user to access reports without exposing the cash regis
   expect([...container.querySelectorAll('button')].some((button) => button.title === 'Frente de Caixa')).toBe(false);
   await act(async () => root.unmount());
   container.remove();
-  fixtures.user = { role: 'super-admin', isDemo: true, establishmentPermissions: {} };
+  fixtures.user = { role: 'super-admin', isDemo: true, establishmentIds: [], establishmentPermissions: {} };
 });
 
 it('shows professionals without cash report permission and hides cash report tabs', async () => {
-  fixtures.user = { role: 'merchant', isDemo: false, establishmentPermissions: { store: ['agendamento'] } };
+  fixtures.user = { role: 'merchant', isDemo: false, establishmentIds: ['store'], establishmentPermissions: { store: ['agendamento'] } };
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -91,5 +93,58 @@ it('shows professionals without cash report permission and hides cash report tab
   expect(container.textContent).not.toContain('Salvar alterações');
   await act(async () => root.unmount());
   container.remove();
-  fixtures.user = { role: 'super-admin', isDemo: true, establishmentPermissions: {} };
+  fixtures.user = { role: 'super-admin', isDemo: true, establishmentIds: [], establishmentPermissions: {} };
+});
+
+it('allows a member without finance permission to open only the personal consumption view', async () => {
+  fixtures.establishment.modules.employees = true;
+  fixtures.user = { role: 'merchant', isDemo: false, establishmentIds: ['store'], establishmentPermissions: { store: [] } };
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<MerchantPanel />));
+  expect(container.textContent).toContain('Consulta pessoal protegida');
+  expect([...container.querySelectorAll('button')].some((button) => button.title === 'Funcionários')).toBe(false);
+  expect([...container.querySelectorAll('button')].some((button) => button.title === 'Finanças')).toBe(false);
+  await act(async () => root.unmount());
+  container.remove();
+  fixtures.establishment.modules.employees = false;
+  fixtures.user = { role: 'super-admin', isDemo: true, establishmentIds: [], establishmentPermissions: {} };
+});
+
+it('removes the store logo only when the identity is saved', async () => {
+  fixtures.establishment.theme.logo = 'https://example.com/logo.jpg';
+  fixtures.updateEstablishment.mockClear();
+  fixtures.updateEstablishment.mockImplementationOnce(async (_id: string, data: { theme: typeof fixtures.establishment.theme }) => {
+    fixtures.establishment.theme = data.theme;
+  });
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<MerchantPanel />));
+  const settings = [...container.querySelectorAll('button')].find((button) => button.title === 'Configurações da loja');
+  expect(settings).toBeTruthy();
+  await act(async () => settings?.click());
+  expect(container.querySelector('img[alt="Prévia da foto de Teste"]')).toBeTruthy();
+  const remove = container.querySelector<HTMLButtonElement>('button[aria-label="Remover foto"]');
+  expect(remove).toBeTruthy();
+  await act(async () => remove?.click());
+  expect(container.querySelector('img[alt="Prévia da foto de Teste"]')).toBeNull();
+  expect(fixtures.updateEstablishment).not.toHaveBeenCalled();
+  const save = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Salvar alterações');
+  expect(save).toBeTruthy();
+  await act(async () => save?.click());
+  expect(fixtures.updateEstablishment).toHaveBeenCalledWith('store', expect.objectContaining({
+    theme: expect.objectContaining({ name: 'Teste', logo: '', accentColor: '#4f46e5' }),
+  }));
+  const dashboard = [...container.querySelectorAll('button')].find((button) => button.title === 'Dashboard');
+  expect(dashboard).toBeTruthy();
+  await act(async () => dashboard?.click());
+  const settingsAgain = [...container.querySelectorAll('button')].find((button) => button.title === 'Configurações da loja');
+  await act(async () => settingsAgain?.click());
+  expect(container.querySelector('img[alt="Prévia da foto de Teste"]')).toBeNull();
+  expect(container.querySelector('button[aria-label="Remover foto"]')).toBeNull();
+  await act(async () => root.unmount());
+  container.remove();
+  fixtures.establishment.theme.logo = '';
 });

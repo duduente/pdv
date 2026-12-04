@@ -10,7 +10,7 @@ import { useApp } from '@/store';
 import { useAuth } from '@/auth/AuthContext';
 import { hasStorePermission } from '@/auth/permissions';
 import { PERSISTENT_STATE_ERROR_EVENT, syncPersistentState, usePersistentState } from '@/hooks/usePersistentState';
-import { commitEmployeeRecords, type AtomicRecordOperation } from '@/lib/atomicEmployeeRecords';
+import { commitCashSessionClose, commitEmployeeRecords, type AtomicRecordOperation } from '@/lib/atomicEmployeeRecords';
 import { supabase } from '@/lib/supabase';
 import { calculateExpectedCash, calculateProfitSummary, closeCashSession, getPeriodRange, isDateInReportPeriod, type ReportPeriod } from '@/lib/criticalFlows';
 import { applySaleInventory, attachMenuRecipeSnapshots, describeIngredientShortages, reverseSaleInventory } from '@/lib/menuInventory';
@@ -233,6 +233,17 @@ export function CashRegisterModule({ mode = 'cash' }: { mode?: 'cash' | 'reports
         : 'session');
   const activeSession = register.sessions.find((session) => session.id === register.activeSessionId) ?? null;
   const stockTransactionRef = useRef(false);
+  const commitSessionClose = async (nextRegister: CashRegisterData) => {
+    if (supabase && user && !user.isDemo) {
+      if (JSON.stringify(registerSnapshot.value) !== JSON.stringify(register)) {
+        throw new Error('Aguarde a gravação do caixa e tente novamente.');
+      }
+      await commitCashSessionClose(establishmentId, registerSnapshot, nextRegister);
+      syncPersistentState(registerSnapshot.key, nextRegister);
+    } else {
+      setRegister(nextRegister);
+    }
+  };
   const commitSaleChange = async (nextRegister: CashRegisterData, changes: SaleChanges = {}) => {
     if (stockTransactionRef.current) return false;
     stockTransactionRef.current = true;
@@ -468,7 +479,7 @@ export function CashRegisterModule({ mode = 'cash' }: { mode?: 'cash' | 'reports
         </TabsContent>}
         {(canViewSales || canViewReports) && <TabsContent value="history" className="mt-4"><AuditHistory events={register.auditEvents ?? []} /></TabsContent>}
         {canViewSessions && <TabsContent value="session" className="mt-4">
-          <CashSessionTab establishmentId={establishmentId} register={register} setRegister={setRegister} activeSession={activeSession} user={user} orders={orders} commands={commands} />
+          <CashSessionTab establishmentId={establishmentId} register={register} setRegister={setRegister} activeSession={activeSession} user={user} orders={orders} commands={commands} checkLocalOrders={!supabase || !user || Boolean(user.isDemo)} onClose={commitSessionClose} />
         </TabsContent>}
       </Tabs>
     </div>
@@ -1415,7 +1426,7 @@ function ReportsTab({ establishmentName, modules, sales, movements, expenses, au
 }
 
 function CashSessionTab({
-  establishmentId, register, setRegister, activeSession, user, orders, commands,
+  establishmentId, register, setRegister, activeSession, user, orders, commands, checkLocalOrders, onClose,
 }: {
   establishmentId: string;
   register: CashRegisterData;
@@ -1424,9 +1435,13 @@ function CashSessionTab({
   user: ReturnType<typeof useAuth>['user'];
   orders: MenuOrder[];
   commands: Command[];
+  checkLocalOrders: boolean;
+  onClose: (register: CashRegisterData) => Promise<void>;
 }) {
   const [openingAmount, setOpeningAmount] = useState('');
   const [countedAmount, setCountedAmount] = useState('');
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
   const expected = activeSession ? calculateExpectedCash(activeSession, register.sales, register.movements) : 0;
   const open = () => {
     const value = Number(openingAmount) || 0;
@@ -1442,18 +1457,16 @@ function CashSessionTab({
     setRegister((current) => appendAuditEvent({ ...current, activeSessionId: session.id, sessions: [...current.sessions, session] }, event));
     setOpeningAmount(''); toast.success('Caixa aberto');
   };
-  const close = () => {
-    if (!activeSession) return;
-    
-    const establishmentOrders = orders.filter((order) => order.establishmentId === establishmentId);
-    const unfinishedDeliveryOrders = establishmentOrders.filter((order) => {
+  const close = async () => {
+    if (!activeSession || closingRef.current) return;
+
+    const unfinishedDeliveryOrders = orders.filter((order) => {
       const status = order.deliveryStatus ?? (order.status === 'paid' ? 'finalized' : 'production');
-      return status !== 'finalized' && status !== 'cancelled';
+      return status !== 'cancelled' && (status !== 'finalized' || order.status !== 'paid');
     });
-    
-    const unfinishedCommands = commands.filter((cmd) => cmd.establishmentId === establishmentId && cmd.status === 'open');
-    
-    if (unfinishedDeliveryOrders.length > 0 || unfinishedCommands.length > 0) {
+    const unfinishedCommands = commands.filter((cmd) => cmd.status !== 'paid');
+
+    if (checkLocalOrders && (unfinishedDeliveryOrders.length > 0 || unfinishedCommands.length > 0)) {
       const messages = [];
       if (unfinishedDeliveryOrders.length > 0) {
         messages.push(`${unfinishedDeliveryOrders.length} pedido(s) de delivery/retirada não finalizado(s)`);
@@ -1464,7 +1477,7 @@ function CashSessionTab({
       toast.error(`Não é possível fechar o caixa com: ${messages.join(' e ')}. Finalize todos os pedidos e comandas antes de fechar.`);
       return;
     }
-    
+
     if (countedAmount === '' || !Number.isFinite(Number(countedAmount))) { toast.error('Informe o valor contado no caixa'); return; }
     const counted = Math.round(Number(countedAmount) * 100) / 100;
     if (counted < 0) { toast.error('O valor contado não pode ser negativo'); return; }
@@ -1476,16 +1489,27 @@ function CashSessionTab({
       occurredAt: closedAt,
       summary: `Caixa fechado. Esperado: ${money(expected)}; contado: ${money(counted)}; diferença: ${money(counted - expected)}.`,
     });
-    setRegister((current) => appendAuditEvent({
-      ...current,
-      activeSessionId: null,
-      sessions: current.sessions.map((session) => session.id === activeSession.id
-        ? closeCashSession(session, current.sales, current.movements, counted, closedAt)
-        : session),
-    }, event));
-    setCountedAmount(''); toast.success('Caixa fechado e fechamento registrado');
+    closingRef.current = true;
+    setClosing(true);
+    try {
+      await onClose(appendAuditEvent({
+        ...register,
+        activeSessionId: null,
+        sessions: register.sessions.map((session) => session.id === activeSession.id
+          ? closeCashSession(session, register.sales, register.movements, counted, closedAt)
+          : session),
+      }, event));
+      setCountedAmount('');
+      toast.success('Caixa fechado e fechamento registrado');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Não foi possível fechar o caixa.');
+    } finally {
+      closingRef.current = false;
+      setClosing(false);
+    }
   };
   const closedSessions = [...register.sessions].filter((session) => session.closedAt).reverse();
+  const sessionsPagination = usePagination(closedSessions, establishmentId);
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(280px,0.8fr)_1.2fr]">
@@ -1498,12 +1522,12 @@ function CashSessionTab({
           <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Saldo esperado em dinheiro</p><p className="text-xl font-bold">{money(expected)}</p></div>
           <label className="block space-y-1 text-sm font-medium">Valor contado (R$)<CurrencyInput value={Number(countedAmount) || 0} onValueChange={(value) => setCountedAmount(value === null ? '' : String(value))} /></label>
           {countedAmount !== '' && <p className="text-sm text-muted-foreground">Diferença: <strong className={Number(countedAmount) === expected ? 'text-emerald-700' : 'text-amber-700'}>{money(Number(countedAmount) - expected)}</strong></p>}
-          <Button type="button" variant="destructive" onClick={close}><LockKeyhole className="mr-2 h-4 w-4" />Fechar caixa</Button>
+          <Button type="button" variant="destructive" disabled={closing} onClick={() => void close()}><LockKeyhole className="mr-2 h-4 w-4" />{closing ? 'Fechando...' : 'Fechar caixa'}</Button>
         </>}
       </Card>
       <Card className="p-5">
         <h2 className="mb-3 font-semibold">Sessões anteriores</h2>
-        {closedSessions.length ? <div className="divide-y">{closedSessions.map((session) => (
+        {closedSessions.length ? <div className="divide-y">{sessionsPagination.pageItems.map((session) => (
           <div key={session.id} className="grid grid-cols-2 gap-2 py-3 text-sm sm:grid-cols-4">
             <div><p className="text-xs text-muted-foreground">Abertura</p><p>{new Date(session.openedAt).toLocaleString('pt-BR')}</p></div>
             <div><p className="text-xs text-muted-foreground">Fechamento</p><p>{session.closedAt ? new Date(session.closedAt).toLocaleString('pt-BR') : '—'}</p></div>
@@ -1511,6 +1535,7 @@ function CashSessionTab({
             <div><p className="text-xs text-muted-foreground">Diferença</p><p className="font-semibold">{money(session.difference ?? 0)}</p></div>
           </div>
         ))}</div> : <p className="py-8 text-center text-sm text-muted-foreground">Nenhum fechamento registrado.</p>}
+        <PaginationControls pagination={sessionsPagination} />
       </Card>
     </div>
   );

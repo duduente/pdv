@@ -12,6 +12,7 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { CurrencyInput } from '@/components/ui/currency-input';
+import { PaginationControls, usePagination } from '@/components/PaginationControls';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
@@ -402,7 +403,8 @@ export function InventoryModule() {
     });
   };
 
-  const recentMovements = [...movements].sort((first, second) => second.createdAt.localeCompare(first.createdAt)).slice(0, 10);
+  const recentMovements = [...movements].sort((first, second) => second.createdAt.localeCompare(first.createdAt));
+  const movementPagination = usePagination(recentMovements, establishmentId);
   const movementLabel: Record<InventoryMovement['type'], string> = {
     sale: 'Venda',
     restock: 'Entrada',
@@ -741,11 +743,11 @@ export function InventoryModule() {
       <Card className="overflow-hidden">
         <div className="flex items-center gap-2 border-b p-4">
           <History className="h-4 w-4 text-primary" />
-          <div><h3 className="font-semibold">{t('Movimentações recentes')}</h3><p className="text-xs text-muted-foreground">{t('Últimas 10 entradas, ajustes, vendas e estornos.')}</p></div>
+          <div><h3 className="font-semibold">{t('Histórico de movimentações')}</h3><p className="text-xs text-muted-foreground">{t('Entradas, ajustes, vendas e estornos.')}</p></div>
         </div>
         {recentMovements.length
           ? <div className="divide-y px-4">
-            {recentMovements.map((movement) => (
+            {movementPagination.pageItems.map((movement) => (
               <div key={movement.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
                 <div>
                   <p className="font-medium">{movement.productName}</p>
@@ -761,6 +763,7 @@ export function InventoryModule() {
             ))}
           </div>
           : <p className="p-6 text-center text-sm text-muted-foreground">{t('Nenhuma movimentação registrada.')}</p>}
+        <div className="px-4 pb-4"><PaginationControls pagination={movementPagination} /></div>
       </Card>
     </div>
   );

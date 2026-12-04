@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { CurrencyInput } from '@/components/ui/currency-input';
+import { PaginationControls, usePagination } from '@/components/PaginationControls';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { ensureAdminMonthlyBill, ensureNextAdminMonthlyBill, loadAdminBilling, saveAdminBilling } from '@/lib/adminBilling';
@@ -83,6 +84,7 @@ export function AdminBillingPanel({
 
   const selectedEstablishment = establishments.find((establishment) => establishment.id === establishmentId);
   const attentionBills = billing.bills.filter((bill) => ['overdue', 'due-today', 'due-soon', 'expired'].includes(getBillAlert(bill, new Date())));
+  const billsPagination = usePagination(billing.bills, establishmentId);
 
   useEffect(() => {
     if (!establishments.some((establishment) => establishment.id === establishmentId)) {
@@ -386,7 +388,7 @@ export function AdminBillingPanel({
             <h2 className="font-semibold">Cobranças de {selectedEstablishment.name}</h2>
             {loading && <Card className="p-5 text-sm text-muted-foreground">Carregando cobranças...</Card>}
             {!loading && !billing.bills.length && <Card className="p-6 text-center text-sm text-muted-foreground">Nenhuma cobrança do Kito para esta loja.</Card>}
-            {billing.bills.map((bill) => {
+            {billsPagination.pageItems.map((bill) => {
               const status = getBillAlert(bill, new Date());
               const isEditing = editingBillId === bill.id && billDraft;
               return (
@@ -463,6 +465,7 @@ export function AdminBillingPanel({
                 </Card>
               );
             })}
+            <PaginationControls pagination={billsPagination} />
           </section>
         </>
       )}

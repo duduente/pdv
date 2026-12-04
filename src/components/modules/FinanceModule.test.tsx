@@ -188,3 +188,127 @@ it('filters store bills by status and due date', async () => {
   await act(async () => root.unmount());
   container.remove();
 });
+
+it('paginates the filtered statement without changing totals and resets on page size and period changes', async () => {
+  fixtures.tab = 'statement';
+  fixtures.load.mockResolvedValue({ recurring: { enabled: false }, bills: [] });
+  fixtures.values = {
+    'cash-register:store': {
+      activeSessionId: null, sessions: [], movements: [], expenses: [],
+      sales: Array.from({ length: 40 }, (_, index) => ({
+        id: `sale-${index}`, createdAt: `2026-03-${index < 35 ? '15' : '14'}T12:00:00`,
+        items: [{ productId: 'item', name: `Produto ${index}`, price: 10, quantity: 1 }],
+        total: 10, paymentMethod: 'pix',
+      })),
+    },
+  };
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<FinanceModule />));
+  const date = container.querySelector<HTMLInputElement>('input[type="date"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(date, '2026-03-15');
+    date.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const pageSize = container.querySelector<HTMLSelectElement>('[aria-label="Itens por página"]')!;
+  const next = container.querySelector<HTMLButtonElement>('[aria-label="Próxima página"]')!;
+  const total = () => [...container.querySelectorAll('p')].find((item) => item.textContent === 'Faturamento bruto')?.parentElement?.textContent;
+  expect(container.textContent).toContain('1–10 de 40');
+  expect(total()).toContain('400,00');
+  await act(async () => next.click());
+  expect(container.textContent).toContain('11–20 de 40');
+  await act(async () => {
+    pageSize.value = '25';
+    pageSize.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(container.textContent).toContain('1–25 de 40');
+  expect(total()).toContain('400,00');
+  await act(async () => next.click());
+  expect(container.textContent).toContain('26–40 de 40');
+  await act(async () => {
+    pageSize.value = '50';
+    pageSize.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(container.textContent).toContain('1–40 de 40');
+  await act(async () => {
+    pageSize.value = '25';
+    pageSize.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await act(async () => next.click());
+  const period = [...container.querySelectorAll('select')].find((item) => [...item.options].some((option) => option.value === 'day'))!;
+  await act(async () => {
+    period.value = 'day';
+    period.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(container.textContent).toContain('1–25 de 35');
+  expect(container.textContent).toContain('Página 1/2');
+  expect(total()).toContain('350,00');
+  await act(async () => root.unmount());
+  container.remove();
+  fixtures.tab = 'kito';
+  fixtures.values = {};
+});
+
+it('provides one pagination control even when all Kito bills are paid', async () => {
+  fixtures.tab = 'kito';
+  fixtures.values = {};
+  fixtures.load.mockResolvedValue({
+    recurring: { enabled: false },
+    bills: Array.from({ length: 12 }, (_, index) => ({
+      id: `bill-${index}`, description: `Cobrança ${index}`, amount: 10,
+      dueDate: '2026-03-15', paidAt: '2026-03-15', validUntil: '',
+    })),
+  });
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<FinanceModule />));
+  expect(container.querySelectorAll('[aria-label="Itens por página"]')).toHaveLength(1);
+  expect(container.textContent).toContain('1–10 de 12');
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Próxima página"]')!.click());
+  expect(container.textContent).toContain('11–12 de 12');
+  expect(container.textContent).toContain('Cobrança 11');
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+it('resets the store bills page when changing status and preserves the status when changing page size', async () => {
+  fixtures.tab = 'bills';
+  fixtures.load.mockResolvedValue({ recurring: { enabled: false }, bills: [] });
+  fixtures.values = {
+    'store-finances:store': {
+      recurring: [],
+      bills: Array.from({ length: 30 }, (_, index) => ({
+        id: `bill-${index}`, description: `Conta ${index}`, amount: 10,
+        dueDate: '2026-03-15', ...(index < 20 ? { paidAt: '2026-03-15' } : {}),
+      })),
+    },
+  };
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<FinanceModule />));
+  const next = container.querySelector<HTMLButtonElement>('[aria-label="Próxima página"]')!;
+  await act(async () => next.click());
+  expect(container.textContent).toContain('11–20 de 30');
+  const filter = [...container.querySelectorAll('select')].find((item) => [...item.options].some((option) => option.value === 'paid'))!;
+  await act(async () => {
+    filter.value = 'paid';
+    filter.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(container.textContent).toContain('1–10 de 20');
+  await act(async () => next.click());
+  const pageSize = container.querySelector<HTMLSelectElement>('[aria-label="Itens por página"]')!;
+  await act(async () => {
+    pageSize.value = '25';
+    pageSize.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(filter.value).toBe('paid');
+  expect(container.textContent).toContain('1–20 de 20');
+  expect(container.textContent).not.toContain('Conta 20');
+  await act(async () => root.unmount());
+  container.remove();
+  fixtures.tab = 'kito';
+  fixtures.values = {};
+});

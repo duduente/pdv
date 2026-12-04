@@ -11,6 +11,7 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { CurrencyInput } from '@/components/ui/currency-input';
+import { PaginationControls, usePagination } from '@/components/PaginationControls';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from 'sonner';
@@ -58,6 +59,8 @@ export function CommandsModule() {
   const [reservationNotes, setReservationNotes] = useState('');
   const selectedCommand = commands.find((command) => command.id === selectedId);
   const openCommands = commands.filter((command) => command.status === 'open').sort((a, b) => a.number - b.number);
+  const finishedCommands = commands.filter((command) => command.status === 'paid').sort((a, b) => b.number - a.number);
+  const finishedPagination = usePagination(finishedCommands, establishmentId);
   const total = selectedCommand?.items.reduce((sum, item) => sum + item.price * item.quantity, 0) ?? 0;
   const [reservations, setReservations] = usePersistentState<TableReservation[]>(`table-reservations:${establishmentId}`, []);
   const sortedReservations = sortTableReservations(reservations);
@@ -239,14 +242,15 @@ export function CommandsModule() {
               <span className="mt-1 block text-xs text-muted-foreground">{command.customerName ? `${command.customerName} · ` : ''}{command.items.length} item(ns)</span>
             </button>
           ))}
-          {commands.some((command) => command.status === 'paid') && (
+          {finishedCommands.length > 0 && (
             <div className="border-t pt-3">
               <p className="mb-2 text-xs font-semibold uppercase text-muted-foreground">Finalizadas</p>
-              {commands.filter((command) => command.status === 'paid').sort((a, b) => b.number - a.number).map((command) => (
+              {finishedPagination.pageItems.map((command) => (
                 <button key={command.id} type="button" onClick={() => setSelectedId(command.id)} className="flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-sm text-muted-foreground hover:bg-muted/50">
                   <span>Comanda {command.number}{command.name ? ` · ${command.name}` : ''}</span><span>{formatCurrency(command.total)}</span>
                 </button>
               ))}
+              <PaginationControls pagination={finishedPagination} />
             </div>
           )}
         </Card>

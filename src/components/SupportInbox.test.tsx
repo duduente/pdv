@@ -5,12 +5,13 @@ import { expect, it, vi } from 'vitest';
 import { SupportInbox } from './SupportInbox';
 import type { SupportConversation } from '@/lib/supportChat';
 
-const fixtures = vi.hoisted(() => ({ list: vi.fn(), mark: vi.fn(), notify: vi.fn(), changed: () => {} }));
+const fixtures = vi.hoisted(() => ({ list: vi.fn(), mark: vi.fn(), close: vi.fn(), notify: vi.fn(), changed: () => {} }));
 vi.mock('@/auth/AuthContext', () => ({ useAuth: () => ({ user: admin }) }));
 vi.mock('@/lib/supportChat', async (original) => ({
   ...await original<typeof import('@/lib/supportChat')>(),
   listSupportConversations: fixtures.list,
   markSupportConversationSeen: fixtures.mark,
+  closeSupportConversation: fixtures.close,
   subscribeToLocalSupportChanges: (callback: () => void) => { fixtures.changed = callback; return () => {}; },
 }));
 const admin = { id: 'admin', role: 'super-admin', isDemo: true };
@@ -27,6 +28,7 @@ it('counts messages in the background and reads only a selected visible conversa
   fixtures.mark.mockImplementation(async ({ seenThrough }: { seenThrough: string }) => {
     conversation = { ...conversation, adminSeenAt: seenThrough };
   });
+
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -48,6 +50,38 @@ it('counts messages in the background and reads only a selected visible conversa
   await act(async () => render(true));
   expect(fixtures.mark).toHaveBeenCalledTimes(2);
   expect(fixtures.notify).toHaveBeenLastCalledWith(0);
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+it('clears the active selection after finishing and keeps the conversation in finished history', async () => {
+  let conversation: SupportConversation = {
+    id: 'finished-chat', establishmentId: 'store', establishmentName: 'Loja', userId: 'user', userName: 'Cliente',
+    humanRequestedAt: '2026-01-01T10:00:00.000Z', adminSeenAt: null, adminJoinedAt: null, adminTypingAt: null,
+    closedAt: null, createdAt: '2026-01-01T10:00:00.000Z', updatedAt: '2026-01-01T10:00:00.000Z',
+    messages: [{ id: 'one', sender: 'merchant', senderId: 'user', senderName: 'Cliente', body: 'Dúvida guardada', createdAt: '2026-01-01T10:00:01.000Z', attachment: null }],
+  };
+  fixtures.list.mockImplementation(async () => [conversation]);
+  fixtures.mark.mockImplementation(async () => {});
+  fixtures.close.mockImplementation(async () => { conversation = { ...conversation, closedAt: '2026-01-01T10:01:00.000Z' }; });
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<SupportInbox active onUnreadCountChange={fixtures.notify} />));
+  const chat = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Cliente'));
+  await act(async () => chat?.click());
+  expect(container.textContent).toContain('Dúvida guardada');
+  const finish = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Finalizar');
+  expect(finish).toBeTruthy();
+  await act(async () => finish?.click());
+  expect(fixtures.close).toHaveBeenCalledWith({ isDemo: true, conversationId: 'finished-chat' });
+  expect(container.textContent).not.toContain('Dúvida guardada');
+  const finished = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Finalizados'));
+  await act(async () => finished?.click());
+  const historicalChat = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Cliente'));
+  await act(async () => historicalChat?.click());
+  expect(container.textContent).toContain('Dúvida guardada');
+  expect(container.querySelector<HTMLInputElement>('input[aria-label="Resposta do administrador"]')?.disabled).toBe(true);
   await act(async () => root.unmount());
   container.remove();
 });

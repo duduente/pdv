@@ -113,6 +113,27 @@ it('allows viewing a paid command without editing it', async () => {
   await cleanup();
 });
 
+it('paginates finished commands without hiding open commands', async () => {
+  const { container, cleanup } = await setup();
+  const commands: Command[] = [
+    ...Array.from({ length: 12 }, (_, index) => ({
+      ...fixtures.command, id: `open-${index}`, number: index + 1,
+    })),
+    ...Array.from({ length: 12 }, (_, index) => ({
+      ...fixtures.command, id: `paid-${index}`, number: index + 101, status: 'paid' as const,
+    })),
+  ];
+  await act(async () => fixtures.setCommands?.(commands));
+  expect(container.textContent).toContain('Comanda 12');
+  expect(container.textContent).toContain('Comanda 112');
+  expect(container.textContent).not.toContain('Comanda 101');
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Próxima página"]')!.click());
+  expect(container.textContent).toContain('Comanda 12');
+  expect(container.textContent).toContain('Comanda 101');
+  expect(container.textContent).not.toContain('Comanda 112');
+  await cleanup();
+});
+
 it('keeps the editor open when the remote save fails', async () => {
   fixtures.remote = true;
   fixtures.commit.mockRejectedValue(new Error('conflito no banco'));

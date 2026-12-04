@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import type { CashRegisterData } from '@/types';
 
 export interface AtomicRecordSnapshot<T = unknown> {
   key: string;
@@ -33,6 +34,17 @@ export async function commitEmployeeRecords(tenantId: string, operations: Atomic
       write,
       ...(write ? { value } : {}),
     })),
+  });
+  if (error) throw new AtomicRecordError(error.message, error.code);
+}
+
+export async function commitCashSessionClose(tenantId: string, snapshot: AtomicRecordSnapshot<CashRegisterData>, value: CashRegisterData) {
+  if (!supabase) throw new Error('O banco de dados não está configurado.');
+  if (!snapshot.exists) throw new Error('O caixa não foi encontrado. Recarregue e tente novamente.');
+  const { error } = await supabase.rpc('close_cash_session', {
+    target_tenant: tenantId,
+    expected_register: snapshot.value,
+    updated_register: value,
   });
   if (error) throw new AtomicRecordError(error.message, error.code);
 }
