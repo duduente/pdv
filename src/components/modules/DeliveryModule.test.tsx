@@ -76,6 +76,44 @@ it('commits delivery payment, order status and employee commission together', as
   container.remove();
 });
 
+it('deducts recipe ingredients atomically with delivery payment', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  fixtures.commit.mockClear();
+  fixtures.values = {
+    'cash-register:store': { activeSessionId: 'session', sessions: [{ id: 'session' }], sales: [], movements: [] },
+    'inventory:store': [{ id: 'bread', name: 'Pão', price: 2, stock: 10, category: 'Ingredientes', unit: 'un' }],
+    'inventory-movements:store': [],
+    'menu-items:store': [{
+      id: 'burger', name: 'Hambúrguer', price: 10,
+      ingredients: [{ productId: 'bread', quantity: 1 }],
+    }],
+    'menu-orders:store': [{
+      id: 'order', establishmentId: 'store', channel: 'delivery', status: 'pending', deliveryStatus: 'dispatched',
+      orderType: 'pickup', customerName: 'Cliente',
+      items: [{ productId: 'burger', name: 'Hambúrguer', price: 10, quantity: 2 }],
+      total: 20, createdAt: '2020-11-15T12:00:00',
+    }],
+  };
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => { root.render(<DeliveryModule />); });
+  await act(async () => { container.querySelector<HTMLButtonElement>('[aria-expanded="false"]')?.click(); });
+  await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="Finalizar pagamento"]')?.click(); });
+  await act(async () => { [...document.querySelectorAll('button')].find((item) => item.textContent === 'Confirmar pagamento')?.click(); });
+
+  const operations = fixtures.commit.mock.calls[0][1];
+  expect(operations.find((entry) => entry.snapshot.key === 'inventory:store')?.value).toMatchObject([{ id: 'bread', stock: 8 }]);
+  expect(operations.find((entry) => entry.snapshot.key === 'inventory-movements:store')?.value).toMatchObject([
+    { productId: 'bread', quantity: 2, reason: 'Ficha técnica: Hambúrguer' },
+  ]);
+  expect(operations.find((entry) => entry.snapshot.key === 'cash-register:store')?.value).toMatchObject({
+    sales: [{ items: [{ stockConsumptions: [{ productId: 'bread', quantity: 2 }] }] }],
+  });
+  await act(async () => root.unmount());
+  container.remove();
+});
+
 it('creates an order in customer, products and payment steps and supports going back', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   fixtures.values = {

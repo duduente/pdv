@@ -73,6 +73,9 @@ it('waits for remote confirmation and prevents duplicate submission', async () =
   expect(container.textContent).not.toContain('Agendamento Confirmado!');
   expect(container.textContent).toContain('Confirmando...');
   expect(fixtures.commit).toHaveBeenCalledOnce();
+  expect(fixtures.commit).toHaveBeenCalledWith('store', [expect.objectContaining({
+    value: [expect.objectContaining({ service: 'Corte teste', durationMinutes: 30 })],
+  })]);
   const button = [...container.querySelectorAll('button')].find((item) => item.textContent?.includes('Confirmando'));
   expect(button?.disabled).toBe(true);
   await act(async () => { resolve(); });

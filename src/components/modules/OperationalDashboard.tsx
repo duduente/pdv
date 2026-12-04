@@ -9,6 +9,7 @@ import { ensureNextAdminMonthlyBill, loadAdminBilling } from '@/lib/adminBilling
 import { getPeriodRange } from '@/lib/criticalFlows';
 import type { Appointment, CashRegisterData, Command, MenuOrder, Product } from '@/types';
 import { Card } from '@/components/ui/card';
+import { useLanguage } from '@/i18n';
 
 const EMPTY_REGISTER: CashRegisterData = { activeSessionId: null, sessions: [], sales: [], movements: [] };
 
@@ -24,11 +25,13 @@ function withinPeriod(value: string, period: 'day' | 'week' | 'month') {
 }
 
 function SummaryCard({ icon: Icon, title, children }: { icon: typeof CalendarClock; title: string; children: ReactNode }) {
-  return <Card className="space-y-3 p-5"><h2 className="flex items-center gap-2 font-semibold"><Icon className="h-5 w-5 text-primary" />{title}</h2><div className="space-y-1 text-sm">{children}</div></Card>;
+  const { t } = useLanguage();
+  return <Card className="space-y-3 p-5"><h2 className="flex items-center gap-2 font-semibold"><Icon className="h-5 w-5 text-primary" />{t(title)}</h2><div className="space-y-1 text-sm">{children}</div></Card>;
 }
 
 function Row({ label, value }: { label: string; value: string | number }) {
-  return <div className="flex justify-between gap-3"><span className="text-muted-foreground">{label}</span><strong>{value}</strong></div>;
+  const { t } = useLanguage();
+  return <div className="flex justify-between gap-3"><span className="text-muted-foreground">{t(label)}</span><strong>{typeof value === 'string' ? t(value) : value}</strong></div>;
 }
 
 function AppointmentSummary() {
@@ -66,6 +69,7 @@ function FinanceSummary() {
 function KitoSummary() {
   const { selectedEstablishment: est } = useApp();
   const { user } = useAuth();
+  const { t } = useLanguage();
   const establishmentId = est?.id;
   const [billing, setBilling] = useState<StoreFinances | null>(null);
   const [error, setError] = useState('');
@@ -94,7 +98,7 @@ function KitoSummary() {
   }, [establishmentId, user?.isDemo]);
   const unpaid = billing?.bills.filter((bill) => !bill.paidAt) ?? [];
   return <SummaryCard icon={WalletCards} title="Cobranças Kito">
-    {error ? <p role="alert" className="text-destructive">Não foi possível carregar: {error}</p> : <>
+    {error ? <p role="alert" className="text-destructive">{t('Não foi possível carregar:')} {t(error)}</p> : <>
       <Row label="Em aberto" value={billing ? unpaid.length : 'Carregando…'} />
       <Row label="Vencidas" value={billing ? unpaid.filter((bill) => bill.dueDate && bill.dueDate < todayKey()).length : 'Carregando…'} />
       {(['day', 'week', 'month'] as const).map((period, i) => <Row key={period} label={['Vencem hoje', 'Vencem esta semana', 'Vencem este mês'][i]} value={billing ? unpaid.filter((bill) => withinPeriod(bill.dueDate, period)).length : 'Carregando…'} />)}

@@ -3,6 +3,8 @@ import { Clock3, PackageCheck, RefreshCw, Truck } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { useLanguage } from '@/i18n';
+import { LanguageSelector } from '@/components/LanguageSelector';
 
 type PublicOrderStatus = {
   store_name: string;
@@ -42,18 +44,19 @@ function getStatusDetails(order: PublicOrderStatus) {
 }
 
 export function PublicOrderTrackingPage({ token }: { token: string }) {
+  const { t, language } = useLanguage();
   const [order, setOrder] = useState<PublicOrderStatus | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
   const loadOrderStatus = useCallback(async () => {
     if (!TRACKING_TOKEN_PATTERN.test(token)) {
-      setError('Este link de acompanhamento é inválido.');
+      setError(t('Este link de acompanhamento é inválido.'));
       setLoading(false);
       return;
     }
     if (!supabase) {
-      setError('O acompanhamento de pedidos ainda não está configurado neste sistema.');
+      setError(t('O acompanhamento de pedidos ainda não está configurado neste sistema.'));
       setLoading(false);
       return;
     }
@@ -64,20 +67,20 @@ export function PublicOrderTrackingPage({ token }: { token: string }) {
       tracking_code: token,
     });
     if (requestError) {
-      setError(`Não foi possível consultar o pedido: ${requestError.message}`);
+      setError(`${t('Não foi possível consultar o pedido:')} ${requestError.message}`);
       setLoading(false);
       return;
     }
     const result = Array.isArray(data) ? data[0] : null;
     if (!isPublicOrderStatus(result)) {
       setOrder(null);
-      setError('Pedido não encontrado. Confira se o link está correto.');
+      setError(t('Pedido não encontrado. Confira se o link está correto.'));
       setLoading(false);
       return;
     }
     setOrder(result);
     setLoading(false);
-  }, [token]);
+  }, [t, token]);
 
   useEffect(() => {
     void loadOrderStatus();
@@ -92,32 +95,37 @@ export function PublicOrderTrackingPage({ token }: { token: string }) {
     <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
       <Card className="w-full max-w-lg space-y-5 p-6">
         <div>
-          <p className="text-sm font-medium text-muted-foreground">Acompanhamento de pedido</p>
-          <h1 className="mt-1 text-2xl font-bold">{order?.store_name ?? 'Seu pedido'}</h1>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium text-muted-foreground">{t('Acompanhamento de pedido')}</p>
+              <h1 className="mt-1 text-2xl font-bold">{order?.store_name ?? t('Seu pedido')}</h1>
+            </div>
+            <LanguageSelector />
+          </div>
         </div>
-        {loading && <p className="text-sm text-muted-foreground">Consultando o status do pedido...</p>}
+        {loading && <p className="text-sm text-muted-foreground">{t('Consultando o status do pedido...')}</p>}
         {!loading && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {!loading && order && statusDetails && StatusIcon && (
           <div className="flex items-start gap-4 rounded-lg border bg-white p-4">
             <StatusIcon className="mt-1 h-6 w-6 shrink-0 text-primary" />
             <div>
-              <h2 className="font-semibold">{statusDetails.title}</h2>
-              <p className="text-sm text-muted-foreground">{statusDetails.description}</p>
+              <h2 className="font-semibold">{t(statusDetails.title)}</h2>
+              <p className="text-sm text-muted-foreground">{t(statusDetails.description)}</p>
               <p className="mt-2 text-xs text-muted-foreground">
-                Modalidade: {order.order_type === 'pickup' ? 'Retirada' : 'Entrega'}
+                {t('Modalidade')}: {t(order.order_type === 'pickup' ? 'Retirada' : 'Entrega')}
               </p>
               {order.created_at && (
                 <p className="text-xs text-muted-foreground">
-                  Pedido feito em {new Date(order.created_at).toLocaleString('pt-BR')}
+                  {t('Pedido feito em')} {new Date(order.created_at).toLocaleString(language)}
                 </p>
               )}
             </div>
           </div>
         )}
         <Button type="button" variant="outline" onClick={() => void loadOrderStatus()} disabled={loading}>
-          <RefreshCw className="mr-2 h-4 w-4" />Atualizar status
+          <RefreshCw className="mr-2 h-4 w-4" />{t('Atualizar status')}
         </Button>
-        <p className="text-xs text-muted-foreground">O status é atualizado automaticamente a cada 20 segundos.</p>
+        <p className="text-xs text-muted-foreground">{t('O status é atualizado automaticamente a cada 20 segundos.')}</p>
       </Card>
     </div>
   );

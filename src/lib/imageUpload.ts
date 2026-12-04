@@ -33,13 +33,13 @@ export function blobToDataUrl(blob: Blob): Promise<string> {
 
 export async function uploadProductImage(
   bucketName: 'product-images' | 'product-pictures',
-  userId: string,
+  establishmentId: string,
   isDemo: boolean,
   file: File,
 ): Promise<string> {
   if (supabase && !isDemo) {
     const imageBlob = await resizeImage(file);
-    const path = `${userId}/${crypto.randomUUID()}.jpg`;
+    const path = `${establishmentId}/${crypto.randomUUID()}.jpg`;
     const { error } = await supabase.storage.from(bucketName).upload(path, imageBlob, {
       contentType: 'image/jpeg',
       upsert: true,

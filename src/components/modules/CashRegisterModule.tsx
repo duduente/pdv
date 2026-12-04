@@ -12,7 +12,8 @@ import { hasStorePermission } from '@/auth/permissions';
 import { PERSISTENT_STATE_ERROR_EVENT, syncPersistentState, usePersistentState } from '@/hooks/usePersistentState';
 import { commitEmployeeRecords, type AtomicRecordOperation } from '@/lib/atomicEmployeeRecords';
 import { supabase } from '@/lib/supabase';
-import { calculateExpectedCash, calculateProfitSummary, closeCashSession, getPeriodRange, isDateInReportPeriod, reverseInventorySale, type ReportPeriod } from '@/lib/criticalFlows';
+import { calculateExpectedCash, calculateProfitSummary, closeCashSession, getPeriodRange, isDateInReportPeriod, type ReportPeriod } from '@/lib/criticalFlows';
+import { applySaleInventory, attachMenuRecipeSnapshots, describeIngredientShortages, reverseSaleInventory } from '@/lib/menuInventory';
 import type {
   Appointment, CashExpense, CashMovement, CashRegisterData, CashSale, CashSession, DeliveryDriver, InventoryMovement,
   MenuItem, MenuOrder, ModuleKey, PaymentMethod, PaymentSplit, Product, Professional, SaleItem, SaleOrigin, Service,
@@ -308,7 +309,7 @@ export function CashRegisterModule({ mode = 'cash' }: { mode?: 'cash' | 'reports
           return { ...session, expectedCash: expected, difference: (session.countedCash ?? 0) - expected };
         }),
       }, auditEvent));
-    const reversed = sale.origin === 'produto_estoque' ? reverseInventorySale(sale, products, cancelledAt, createId) : null;
+    const reversed = reverseSaleInventory(sale, products, cancelledAt, createId);
     const updatedOrders: MenuOrder[] | undefined = sale.origin === 'cardapio' || sale.origin === 'delivery'
       ? orders.map((order) => sourceIds.has(order.id)
         ? sale.origin === 'delivery'
@@ -381,7 +382,7 @@ export function CashRegisterModule({ mode = 'cash' }: { mode?: 'cash' | 'reports
           return { ...session, expectedCash: expected, difference: (session.countedCash ?? 0) - expected };
         }),
       }, auditEvent));
-    const reversed = !alreadyReversed && sale.origin === 'produto_estoque' ? reverseInventorySale(sale, products, deletedAt, createId) : null;
+    const reversed = !alreadyReversed ? reverseSaleInventory(sale, products, deletedAt, createId) : null;
     const updatedOrders: MenuOrder[] | undefined = !alreadyReversed && (sale.origin === 'cardapio' || sale.origin === 'delivery')
       ? orders.map((order) => sourceIds.has(order.id)
         ? sale.origin === 'delivery'
@@ -751,6 +752,14 @@ function SalesTab({
       toast.error(error instanceof Error ? error.message : 'Não foi possível registrar a comissão.');
       return false;
     }
+    if (origin === 'produto_estoque' && cart.some((item) => {
+      const product = products.find((entry) => entry.id === item.productId);
+      return !product || product.stock < item.quantity;
+    })) {
+      toast.error('O estoque mudou. Revise as quantidades da venda');
+      setPaymentDialogOpen(false);
+      return false;
+    }
     if (origin === 'agendamento' && !serviceProfessional) {
       toast.error(modules.employees ? 'Selecione o funcionário responsável pela venda' : 'Selecione o profissional que realizou o serviço');
       return false;
@@ -785,9 +794,12 @@ function SalesTab({
     const sale: CashSale = {
       id: createId(), establishmentId, sessionId: session.id, createdAt: new Date().toISOString(),
       ...attribution,
-      items: origin === 'agendamento'
-        ? cart.map((item) => ({ ...item, professional: serviceProfessional }))
-        : cart.map((item) => ({ ...item })),
+      items: attachMenuRecipeSnapshots(
+        origin === 'agendamento'
+          ? cart.map((item) => ({ ...item, professional: serviceProfessional }))
+          : cart.map((item) => ({ ...item })),
+        origin === 'produto_estoque' ? [] : menuItems,
+      ),
       total, subtotal, serviceCharge, origin,
       sourceRecordId: origin === 'comanda' ? selectedCommand?.id : cart.length === 1 ? cart[0].sourceRecordId : undefined,
       commandId: origin === 'comanda' ? selectedCommand?.id : undefined,
@@ -830,21 +842,12 @@ function SalesTab({
     const updatedCommands: Command[] | undefined = origin === 'comanda' && selectedCommand
       ? commands.map((command) => command.id === selectedCommand.id ? { ...command, status: 'paid' } : command)
       : undefined;
+    const stockChange = applySaleInventory(sale, products, sale.createdAt, createId);
     if (origin === 'produto_estoque') {
-      const updatedProducts = products.map((product) => {
-        const sold = cart.find((item) => item.productId === product.id);
-        return sold ? { ...product, stock: product.stock - sold.quantity } : product;
-      });
-      const movements = sale.items.flatMap((item) => {
-        const product = products.find((entry) => entry.id === item.productId);
-        return product ? [{
-          id: createId(), productId: product.id, productName: product.name, unit: product.unit,
-          type: 'sale' as const, quantity: item.quantity, createdAt: sale.createdAt,
-        }] : [];
-      });
-      if (!await commitSaleChange(updatedRegister, { stock: { products: updatedProducts, movements }, checkRoster: Boolean(attribution.employeeId), orders: updatedOrders })) return false;
+      if (!await commitSaleChange(updatedRegister, { stock: stockChange, checkRoster: Boolean(attribution.employeeId), orders: updatedOrders })) return false;
     } else {
       if (!await commitSaleChange(updatedRegister, {
+        stock: stockChange.movements.length ? stockChange : undefined,
         checkRoster: Boolean(attribution.employeeId), orders: updatedOrders,
         appointments: updatedAppointments, commands: updatedCommands,
       })) return false;
@@ -861,6 +864,9 @@ function SalesTab({
         return product && product.stock - item.quantity <= minimumStock ? [product.name] : [];
       });
       if (lowStockNames.length) toast.warning(`Estoque baixo: ${lowStockNames.join(', ')}`);
+    }
+    if (stockChange.shortages.length) {
+      toast.warning(`Estoque insuficiente após venda: ${describeIngredientShortages(stockChange.shortages)}`);
     }
     return true;
   };

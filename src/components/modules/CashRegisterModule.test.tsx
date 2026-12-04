@@ -269,15 +269,25 @@ it('records menu costs for command items when the sale is paid', async () => {
   fixtures.values['commands:store'] = [{
     ...command, items: [{ productId: 'menu:item', name: 'Café', price: 10, quantity: 1 }],
   }];
-  fixtures.values['menu-items:store'] = [{ id: 'item', name: 'Café', price: 10, unitCost: 3 }];
+  fixtures.values['menu-items:store'] = [{
+    id: 'item', name: 'Café', price: 10, unitCost: 3,
+    ingredients: [{ productId: 'coffee', quantity: 0.02 }],
+  }];
+  fixtures.values['inventory:store'] = [{ id: 'coffee', name: 'Café em grãos', price: 40, stock: 1, unit: 'kg' }];
+  fixtures.values['inventory-movements:store'] = [];
   const { container, cleanup } = await renderCash();
   await selectOrigin(container, 'comanda');
   await click(container, 'Cobrar comanda');
   await click(container, 'Informar pagamento');
   await click(container, 'Confirmar teste');
-  expect(fixtures.commit.mock.calls[0][1].find((entry) => entry.snapshot.key === 'cash-register:store')?.value).toMatchObject({
-    sales: [{ items: [{ productId: 'menu:item', unitCost: 3 }] }],
+  const operations = fixtures.commit.mock.calls[0][1];
+  expect(operations.find((entry) => entry.snapshot.key === 'cash-register:store')?.value).toMatchObject({
+    sales: [{ items: [{ productId: 'menu:item', unitCost: 3, stockConsumptions: [{ productId: 'coffee', quantity: 0.02 }] }] }],
   });
+  expect(operations.find((entry) => entry.snapshot.key === 'inventory:store')?.value).toMatchObject([{ stock: 0.98 }]);
+  expect(operations.find((entry) => entry.snapshot.key === 'inventory-movements:store')?.value).toMatchObject([
+    { productId: 'coffee', quantity: 0.02, reason: 'Ficha técnica: Café' },
+  ]);
   await cleanup();
 });
 
@@ -342,13 +352,19 @@ it.each([
   setupRecords();
   fixtures.tab = 'reports';
   fixtures.values[key] = [source];
+  fixtures.values['inventory:store'] = [{ id: 'bread', name: 'Pão', price: 2, stock: 8, unit: 'un' }];
+  fixtures.values['inventory-movements:store'] = [];
   fixtures.values['cash-register:store'] = {
     activeSessionId: 'session', sessions: [{ id: 'session' }], movements: [],
     sales: [{
       id: 'sale', sessionId: 'session', origin, status: 'completed', total: 10,
       createdAt: new Date().toISOString(), paymentMethod: 'pix',
       commandId: origin === 'comanda' ? 'command' : undefined,
-      items: [{ productId: 'item', name: 'Teste', price: 10, quantity: 1, sourceRecordId: origin === 'agendamento' ? 'appointment' : undefined }],
+      items: [{
+        productId: 'item', name: 'Teste', price: 10, quantity: 1,
+        sourceRecordId: origin === 'agendamento' ? 'appointment' : undefined,
+        ...(origin === 'comanda' ? { stockConsumptions: [{ productId: 'bread', quantity: 2 }] } : {}),
+      }],
     }],
   };
   vi.spyOn(window, 'confirm').mockReturnValue(true);
@@ -360,6 +376,12 @@ it.each([
   const operations = fixtures.commit.mock.calls[0][1];
   expect(operations.find((entry) => entry.snapshot.key === 'cash-register:store')?.value).toMatchObject({ sales: [{ status: 'cancelled' }] });
   expect(operations.find((entry) => entry.snapshot.key === key)?.value).toMatchObject([expected]);
+  if (origin === 'comanda') {
+    expect(operations.find((entry) => entry.snapshot.key === 'inventory:store')?.value).toMatchObject([{ stock: 10 }]);
+    expect(operations.find((entry) => entry.snapshot.key === 'inventory-movements:store')?.value).toMatchObject([
+      { productId: 'bread', type: 'return', quantity: 2 },
+    ]);
+  }
   await cleanup();
 });
 

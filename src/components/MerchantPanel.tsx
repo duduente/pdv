@@ -37,6 +37,9 @@ import { EmployeesModule } from '@/components/modules/EmployeesModule';
 import { OperationalDashboard } from '@/components/modules/OperationalDashboard';
 import { ChartTypeSelector } from '@/components/ChartTypeSelector';
 import type { ChartType } from '@/components/ChartTypeSelector';
+import { StorefrontSettingsEditor } from '@/components/StorefrontSettingsEditor';
+import { useLanguage } from '@/i18n';
+import { LanguageSelector } from '@/components/LanguageSelector';
 
 const MODULE_ICONS: Record<ModuleKey, typeof CalendarClock> = {
   agendamento: CalendarClock,
@@ -69,6 +72,7 @@ const DASHBOARD_PERIOD_LABELS: Record<DashboardPeriod, string> = {
 export function MerchantPanel() {
   const { selectedEstablishment, viewPublicPage, updateEstablishment } = useApp();
   const { user } = useAuth();
+  const { t } = useLanguage();
   const establishmentId = selectedEstablishment?.id ?? 'default';
   const [view, setView] = useState<MerchantView>('dashboard');
   const [storageFailure, setStorageFailure] = useState('');
@@ -128,7 +132,7 @@ export function MerchantPanel() {
     navigator.clipboard?.writeText(link);
     setCopiedLink(link);
     setTimeout(() => setCopiedLink(null), 2000);
-    toast.success('Link copiado!');
+    toast.success(t('Link copiado!'));
   };
 
   return (
@@ -160,31 +164,31 @@ export function MerchantPanel() {
         <nav className="scrollbar-thin min-h-0 flex-1 space-y-1 overflow-y-auto p-2 md:p-3">
           {canViewDashboard && <SidebarItem
             icon={Home}
-            label="Dashboard"
+            label={t('Dashboard')}
             active={view === 'dashboard'}
             onClick={() => setView('dashboard')}
           />}
-          {canViewReports && <SidebarItem icon={BarChart3} label="Relatórios" active={view === 'reports'} onClick={() => setView('reports')} />}
+          {canViewReports && <SidebarItem icon={BarChart3} label={t('Relatórios')} active={view === 'reports'} onClick={() => setView('reports')} />}
           {canViewSettings && <SidebarItem
             icon={Settings}
-            label="Configurações da loja"
+            label={t('Configurações da loja')}
             active={view === 'settings'}
             onClick={() => setView('settings')}
           />}
           <div className="my-2 h-px bg-border" />
           <p className="mb-1 hidden px-3 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground md:block">
-            Módulos Ativos
+            {t('Módulos Ativos')}
           </p>
           {activeModules.length === 0 && (
             <p className="px-3 py-2 text-xs text-muted-foreground">
-              Nenhum módulo ativo ou permitido para este usuário.
+              {t('Nenhum módulo ativo ou permitido para este usuário.')}
             </p>
           )}
           {activeModules.map((mod) => (
             <SidebarItem
               key={mod}
               icon={MODULE_ICONS[mod]}
-              label={MODULE_LABELS[mod]}
+              label={t(MODULE_LABELS[mod])}
               active={view === mod}
               onClick={() => setView(mod)}
             />
@@ -200,7 +204,7 @@ export function MerchantPanel() {
               onClick={() => viewPublicPage(est.slug, 'booking')}
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              Ver página de agendamento
+              {t('Ver página de agendamento')}
             </Button>
           )}
           {est.modules.cardapio && canAccessModule('cardapio') && (
@@ -211,7 +215,7 @@ export function MerchantPanel() {
               onClick={() => viewPublicPage(est.slug, 'menu')}
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              Ver cardápio digital
+              {t('Ver cardápio digital')}
             </Button>
           )}
         </div>
@@ -248,7 +252,7 @@ export function MerchantPanel() {
           {view === 'comandas' && canAccessModule('comandas') && <CommandsModule key={est.id} />}
           {view === 'delivery' && canAccessModule('delivery') && <DeliveryModule key={est.id} />}
           {!canViewDashboard && !canViewSettings && !canViewFinance && !canViewReports && activeModules.length === 0 && (
-            <Card className="p-6 text-sm text-muted-foreground">Esta conta não tem permissões ativas nesta loja. Solicite acesso ao responsável.</Card>
+            <Card className="p-6 text-sm text-muted-foreground">{t('Esta conta não tem permissões ativas nesta loja. Solicite acesso ao responsável.')}</Card>
           )}
         </div>
       </main>
@@ -260,8 +264,8 @@ export function MerchantPanel() {
     return (
       <div className="space-y-6">
         <div>
-          <h1 className="text-2xl font-bold">Bem-vindo, {est.owner}!</h1>
-          <p className="text-muted-foreground">Visão geral do seu estabelecimento</p>
+          <h1 className="text-2xl font-bold">{t('Bem-vindo')}, {est.owner}!</h1>
+          <p className="text-muted-foreground">{t('Visão geral do seu estabelecimento')}</p>
         </div>
 
         <OperationalDashboard />
@@ -276,14 +280,14 @@ export function MerchantPanel() {
                   <Icon className="h-6 w-6" />
                 </div>
                 <div className="flex-1">
-                  <h3 className="font-semibold">{MODULE_LABELS[mod]}</h3>
+                  <h3 className="font-semibold">{t(MODULE_LABELS[mod])}</h3>
                   <p className="text-sm text-muted-foreground mt-0.5">
-                    {mod === 'agendamento' && 'Gerencie serviços, profissionais e agendamentos'}
-                    {mod === 'cardapio' && 'Cadastre produtos e receba pedidos via WhatsApp'}
-                    {mod === 'pdv' && 'Frente de caixa com cálculo de troco e fechamento'}
-                    {mod === 'estoque' && 'Controle de produtos e estoque'}
-                    {mod === 'comandas' && 'Abra comandas e registre o consumo dos clientes'}
-                    {mod === 'delivery' && 'Gerencie pedidos, entregadores e pagamentos de delivery'}
+                    {mod === 'agendamento' && t('Gerencie serviços, profissionais e agendamentos')}
+                    {mod === 'cardapio' && t('Cadastre produtos e receba pedidos via WhatsApp')}
+                    {mod === 'pdv' && t('Frente de caixa com cálculo de troco e fechamento')}
+                    {mod === 'estoque' && t('Controle de produtos e estoque')}
+                    {mod === 'comandas' && t('Abra comandas e registre o consumo dos clientes')}
+                    {mod === 'delivery' && t('Gerencie pedidos, entregadores e pagamentos de delivery')}
                   </p>
                 </div>
                 <ExternalLink className="h-4 w-4 text-muted-foreground" />
@@ -296,8 +300,8 @@ export function MerchantPanel() {
         {((est.modules.agendamento && canAccessModule('agendamento')) || (est.modules.cardapio && canAccessModule('cardapio'))) && (
           <Card className="space-y-4 p-6">
             <div>
-              <h3 className="font-semibold">Links Públicos</h3>
-              <p className="mt-1 text-sm text-muted-foreground">Pré-visualize as páginas ou copie o endereço para compartilhar com seus clientes.</p>
+              <h3 className="font-semibold">{t('Links Públicos')}</h3>
+              <p className="mt-1 text-sm text-muted-foreground">{t('Pré-visualize as páginas ou copie o endereço para compartilhar com seus clientes.')}</p>
             </div>
             <div className="grid gap-3 md:grid-cols-2">
               {est.modules.agendamento && canAccessModule('agendamento') && (
@@ -307,18 +311,18 @@ export function MerchantPanel() {
                       <CalendarClock className="h-5 w-5" />
                     </div>
                     <div className="min-w-0">
-                      <p className="font-semibold">Agendamento online</p>
-                      <p className="mt-0.5 text-sm text-muted-foreground">Permita que seus clientes escolham um serviço e horário.</p>
+                      <p className="font-semibold">{t('Agendamento online')}</p>
+                      <p className="mt-0.5 text-sm text-muted-foreground">{t('Permita que seus clientes escolham um serviço e horário.')}</p>
                     </div>
                   </div>
                   <code className="block break-all rounded-md border bg-white px-3 py-2 text-sm text-slate-700">agendar/{est.slug}</code>
                   <div className="flex flex-wrap gap-2">
                     <Button variant="outline" size="sm" onClick={() => copyPublicLink('agendar')}>
                       {copiedLink === `agendar/${est.slug}` ? <Check className="mr-2 h-4 w-4 text-emerald-600" /> : <Copy className="mr-2 h-4 w-4" />}
-                      Copiar link
+                      {t('Copiar link')}
                     </Button>
                     <Button size="sm" onClick={() => viewPublicPage(est.slug, 'booking')}>
-                      <ExternalLink className="mr-2 h-4 w-4" />Pré-visualizar
+                      <ExternalLink className="mr-2 h-4 w-4" />{t('Pré-visualizar')}
                     </Button>
                   </div>
                 </div>
@@ -330,18 +334,18 @@ export function MerchantPanel() {
                       <UtensilsCrossed className="h-5 w-5" />
                     </div>
                     <div className="min-w-0">
-                      <p className="font-semibold">Cardápio digital</p>
-                      <p className="mt-0.5 text-sm text-muted-foreground">Mostre seus produtos e receba pedidos online.</p>
+                      <p className="font-semibold">{t('Cardápio digital')}</p>
+                      <p className="mt-0.5 text-sm text-muted-foreground">{t('Mostre seus produtos e receba pedidos online.')}</p>
                     </div>
                   </div>
                   <code className="block break-all rounded-md border bg-white px-3 py-2 text-sm text-slate-700">cardapio/{est.slug}</code>
                   <div className="flex flex-wrap gap-2">
                     <Button variant="outline" size="sm" onClick={() => copyPublicLink('cardapio')}>
                       {copiedLink === `cardapio/${est.slug}` ? <Check className="mr-2 h-4 w-4 text-emerald-600" /> : <Copy className="mr-2 h-4 w-4" />}
-                      Copiar link
+                      {t('Copiar link')}
                     </Button>
                     <Button size="sm" onClick={() => viewPublicPage(est.slug, 'menu')}>
-                      <ExternalLink className="mr-2 h-4 w-4" />Pré-visualizar
+                      <ExternalLink className="mr-2 h-4 w-4" />{t('Pré-visualizar')}
                     </Button>
                   </div>
                 </div>
@@ -370,7 +374,7 @@ export function MerchantPanel() {
     const saveIdentity = async () => {
       const normalizedName = name.trim();
       if (!normalizedName) {
-        toast.error('Informe o nome do estabelecimento');
+        toast.error(t('Informe o nome do estabelecimento'));
         return;
       }
 
@@ -380,16 +384,16 @@ export function MerchantPanel() {
           whatsapp: whatsapp.replace(/\D/g, ''),
           theme: { ...est.theme, name: normalizedName, accentColor: accent, logo },
         });
-        toast.success('Identidade visual salva!');
+        toast.success(t('Identidade visual salva!'));
       } catch (reason) {
-        toast.error(reason instanceof Error ? reason.message : 'Não foi possível salvar a identidade visual.');
+        toast.error(reason instanceof Error ? t(reason.message) : t('Não foi possível salvar a identidade visual.'));
       }
     };
 
     const chooseLogo = async (file?: File) => {
       if (!file) return;
-      if (!file.type.startsWith('image/')) { toast.error('Selecione um arquivo de imagem.'); return; }
-      if (file.size > 8 * 1024 * 1024) { toast.error('A imagem deve ter até 8 MB.'); return; }
+      if (!file.type.startsWith('image/')) { toast.error(t('Selecione um arquivo de imagem.')); return; }
+      if (file.size > 8 * 1024 * 1024) { toast.error(t('A imagem deve ter até 8 MB.')); return; }
       setUploadingLogo(true);
       try {
         const imageBlob = await resizeLogo(file);
@@ -404,9 +408,9 @@ export function MerchantPanel() {
         } else {
           setLogo(await blobToDataUrl(imageBlob));
         }
-        toast.success('Foto carregada. Salve as alterações para aplicar à loja.');
+        toast.success(t('Foto carregada. Salve as alterações para aplicar à loja.'));
       } catch (reason) {
-        toast.error(reason instanceof Error ? reason.message : 'Não foi possível carregar a foto.');
+        toast.error(reason instanceof Error ? t(reason.message) : t('Não foi possível carregar a foto.'));
       } finally {
         setUploadingLogo(false);
         if (logoInputRef.current) logoInputRef.current.value = '';
@@ -416,27 +420,33 @@ export function MerchantPanel() {
     return (
       <div className="max-w-2xl space-y-6">
         <div>
-          <h1 className="text-2xl font-bold">Configurações da loja</h1>
-          <p className="text-muted-foreground">Identidade, agendamentos, delivery e acessos da equipe.</p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h1 className="text-2xl font-bold">{t('Configurações da loja')}</h1>
+              <p className="text-muted-foreground">{t('Identidade, agendamentos, delivery e acessos da equipe.')}</p>
+            </div>
+            <LanguageSelector />
+          </div>
         </div>
 
         <Tabs defaultValue={canEditIdentity ? 'store' : canConfigureAppointments ? 'appointments' : canConfigureDelivery ? 'delivery' : 'team'} className="space-y-4">
           <TabsList className="h-auto w-full flex-wrap justify-start">
-            {canEditIdentity && <TabsTrigger value="store">Loja</TabsTrigger>}
-            {canConfigureAppointments && <TabsTrigger value="appointments">Agendamentos</TabsTrigger>}
-            {canConfigureDelivery && <TabsTrigger value="delivery">Delivery</TabsTrigger>}
-            {canManageTeam && <TabsTrigger value="team">Equipe</TabsTrigger>}
+            {canEditIdentity && <TabsTrigger value="store">{t('Loja')}</TabsTrigger>}
+            {canEditIdentity && <TabsTrigger value="public-page">{t('Página pública')}</TabsTrigger>}
+            {canConfigureAppointments && <TabsTrigger value="appointments">{t('Agendamentos')}</TabsTrigger>}
+            {canConfigureDelivery && <TabsTrigger value="delivery">{t('Delivery')}</TabsTrigger>}
+            {canManageTeam && <TabsTrigger value="team">{t('Equipe')}</TabsTrigger>}
           </TabsList>
 
           {canEditIdentity && <TabsContent value="store" className="mt-0">
             <Card className="space-y-5 p-6">
               <div className="space-y-1.5">
-                <Label htmlFor="est-name">Nome do Estabelecimento</Label>
+                <Label htmlFor="est-name">{t('Nome do Estabelecimento')}</Label>
                 <Input id="est-name" value={name} onChange={(e) => setName(e.target.value)} />
               </div>
 
               <div className="space-y-1.5">
-                <Label>Logo / Avatar</Label>
+                <Label>{t('Logo / Avatar')}</Label>
                 <div className="flex items-center gap-4">
                   <div
                     className="flex h-16 w-16 items-center justify-center rounded-xl text-2xl font-bold text-white"
@@ -447,13 +457,13 @@ export function MerchantPanel() {
                   <input ref={logoInputRef} type="file" accept="image/*" className="sr-only" onChange={(event) => void chooseLogo(event.target.files?.[0])} />
                   <Button type="button" variant="outline" size="sm" disabled={uploadingLogo} onClick={() => logoInputRef.current?.click()}>
                     <Upload className="mr-2 h-4 w-4" />
-                    {uploadingLogo ? 'Carregando...' : 'Escolher foto'}
+                    {uploadingLogo ? t('Carregando...') : t('Escolher foto')}
                   </Button>
                 </div>
               </div>
 
               <div className="space-y-2">
-                <Label>Cor de Destque da Marca</Label>
+                <Label>{t('Cor de Destque da Marca')}</Label>
                 <div className="flex flex-wrap gap-3">
                   {colorOptions.map((c) => (
                     <button
@@ -472,18 +482,21 @@ export function MerchantPanel() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="whatsapp">WhatsApp para Notificações</Label>
+                <Label htmlFor="whatsapp">{t('WhatsApp para Notificações')}</Label>
                 <Input
                   id="whatsapp"
                   value={whatsapp}
                   onChange={(e) => setWhatsapp(e.target.value)}
                   placeholder="5511999999999"
                 />
-                <p className="text-xs text-muted-foreground">Usado para receber pedidos e avisos de agendamento</p>
+                <p className="text-xs text-muted-foreground">{t('Usado para receber pedidos e avisos de agendamento')}</p>
               </div>
 
-              <Button onClick={saveIdentity}>Salvar alterações</Button>
+              <Button onClick={saveIdentity}>{t('Salvar alterações')}</Button>
             </Card>
+          </TabsContent>}
+          {canEditIdentity && <TabsContent value="public-page" className="mt-0">
+            <StorefrontSettingsEditor establishment={est} />
           </TabsContent>}
           {canConfigureAppointments && <TabsContent value="appointments" className="mt-0">
             <AppointmentSettings />

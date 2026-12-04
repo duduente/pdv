@@ -16,6 +16,9 @@ import { Label } from '@/components/ui/label';
 import { Card } from '@/components/ui/card';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+import { PublicStorefrontHero, PublicStorefrontSections } from '@/components/PublicStorefront';
+import { useLanguage } from '@/i18n';
+import { LanguageSelector } from '@/components/LanguageSelector';
 
 const STEPS = ['Serviço', 'Horário', 'Dados', 'Confirmação'] as const;
 
@@ -42,6 +45,7 @@ function createTimeSlots(start: string, end: string, interval: number) {
 export function PublicBookingPage() {
   const { selectedEstablishment, goBack } = useApp();
   const { user } = useAuth();
+  const { t, language } = useLanguage();
   const establishmentId = selectedEstablishment?.id ?? 'default';
   const isBarbershop = selectedEstablishment?.slug === 'barbearia-estilo';
   const [services] = usePersistentState<Service[]>(`services:${establishmentId}`, isBarbershop ? initialServices : []);
@@ -104,11 +108,11 @@ export function PublicBookingPage() {
   const handleConfirm = async () => {
     if (savingRef.current) return;
     if (!appointmentsLoaded) {
-      toast.error('Aguarde o carregamento dos agendamentos.');
+      toast.error(t('Aguarde o carregamento dos agendamentos.'));
       return;
     }
     if (!selectedService || appointments.some((appointment) => appointment.date === selectedDate && appointment.time === selectedTime)) {
-      toast.error('Este horário acabou de ser reservado. Escolha outro horário.');
+      toast.error(t('Este horário acabou de ser reservado. Escolha outro horário.'));
       setSelectedTime('');
       return;
     }
@@ -116,6 +120,8 @@ export function PublicBookingPage() {
       id: globalThis.crypto?.randomUUID?.() ?? `appointment-${Date.now()}`,
       clientName,
       service: selectedService.name,
+      durationMinutes: Number.isInteger(selectedService.duration) && selectedService.duration > 0 && selectedService.duration <= 1440
+        ? selectedService.duration : undefined,
       professional: selectedPro || 'Qualquer profissional',
       date: selectedDate,
       time: selectedTime,
@@ -136,9 +142,9 @@ export function PublicBookingPage() {
         setAppointments(updatedAppointments);
       }
       setConfirmed(true);
-      toast.success('Agendamento confirmado!');
+      toast.success(t('Agendamento confirmado!'));
     } catch (error) {
-      toast.error(`Não foi possível confirmar o agendamento. ${error instanceof Error ? error.message : 'Tente novamente.'}`);
+      toast.error(t('Não foi possível confirmar o agendamento.') + ` ${error instanceof Error ? t(error.message) : t('Tente novamente.')}`);
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -146,7 +152,7 @@ export function PublicBookingPage() {
   };
 
   const sendWhatsApp = () => {
-    const msg = `Olá ${est.name}! Confirme meu agendamento:\n\n*Serviço:* ${selectedService?.name}\n*Profissional:* ${selectedPro || 'Qualquer'}\n*Data:* ${dates.find((d) => d.value === selectedDate)?.label}\n*Horário:* ${selectedTime}\n*Nome:* ${clientName}\n*WhatsApp:* ${clientWhatsapp}`;
+    const msg = `${t('Olá')} ${est.name}! ${t('Confirme meu agendamento')}:\n\n*${t('Serviço')}:* ${selectedService?.name}\n*${t('Profissional')}:* ${selectedPro || t('Qualquer')}\n*${t('Data')}:* ${dates.find((d) => d.value === selectedDate)?.label}\n*${t('Horário')}:* ${selectedTime}\n*${t('Nome')}:* ${clientName}\n*WhatsApp:* ${clientWhatsapp}`;
     window.open(`https://wa.me/${est.whatsapp}?text=${encodeURIComponent(msg)}`, '_blank');
   };
 
@@ -161,23 +167,23 @@ export function PublicBookingPage() {
             >
               <Check className="h-8 w-8 text-white" />
             </div>
-            <h1 className="text-xl font-bold mb-2">Agendamento Confirmado!</h1>
+            <h1 className="text-xl font-bold mb-2">{t('Agendamento Confirmado!')}</h1>
             <p className="text-muted-foreground mb-6">
-              {selectedService?.name} em {dates.find((d) => d.value === selectedDate)?.label} às {selectedTime}
+              {selectedService?.name} {t('em')} {dates.find((d) => d.value === selectedDate)?.label} {t('às')} {selectedTime}
             </p>
             <div className="rounded-lg border p-4 text-left space-y-2 mb-6">
               <InfoRow icon={Scissors} label="Serviço" value={selectedService?.name ?? ''} />
-              <InfoRow icon={User} label="Profissional" value={selectedPro || 'Qualquer profissional'} />
-              <InfoRow icon={Calendar} label="Data" value={dates.find((d) => d.value === selectedDate)?.label ?? ''} />
-              <InfoRow icon={Clock} label="Horário" value={selectedTime} />
-              <InfoRow icon={User} label="Nome" value={clientName} />
+              <InfoRow icon={User} label={t('Profissional')} value={selectedPro || t('Qualquer profissional')} />
+              <InfoRow icon={Calendar} label={t('Data')} value={dates.find((d) => d.value === selectedDate)?.label ?? ''} />
+              <InfoRow icon={Clock} label={t('Horário')} value={selectedTime} />
+              <InfoRow icon={User} label={t('Nome')} value={clientName} />
             </div>
             <Button className="w-full mb-2" style={{ backgroundColor: '#25D366' }} onClick={sendWhatsApp}>
               <MessageCircle className="h-4 w-4 mr-2" />
-              Receber aviso no WhatsApp
+              {t('Receber aviso no WhatsApp')}
             </Button>
             <Button variant="outline" className="w-full" onClick={goBack}>
-              Voltar ao painel
+              {t('Voltar ao painel')}
             </Button>
           </Card>
         </div>
@@ -199,17 +205,21 @@ export function PublicBookingPage() {
             </div>
             <div>
               <p className="font-semibold leading-tight">{est.name}</p>
-              <p className="text-xs text-white/80">Agendamento Online</p>
+              <p className="text-xs text-white/80">{t('Agendamento Online')}</p>
             </div>
           </div>
+          <LanguageSelector className="ml-auto shrink-0" />
         </div>
       </div>
 
       <main className="mx-auto max-w-5xl px-4 pb-28 pt-6 sm:px-6 lg:px-8">
-        <div className="mb-6 rounded-3xl border bg-white p-5 shadow-sm sm:p-7">
-          <p className="mb-1 text-sm font-semibold uppercase tracking-[0.16em]" style={{ color: accent }}>Agendamento online</p>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">{est.name}</h1>
-          <p className="mt-2 text-sm text-slate-500 sm:text-base">Escolha o serviço e encontre o melhor horário para você.</p>
+        <div className="mb-6">
+          <PublicStorefrontHero
+            establishment={est}
+            pageType="booking"
+            subtitle="Escolha o serviço e encontre o melhor horário para você."
+            detail={t('Agendamento online')}
+          />
         </div>
         {/* Progress */}
         <div className="mb-6 flex items-center justify-between rounded-2xl border bg-white px-4 py-4 shadow-sm sm:px-6">
@@ -226,7 +236,7 @@ export function PublicBookingPage() {
                   {i < step ? <Check className="h-4 w-4" /> : i + 1}
                 </div>
                 <span className={cn('text-[10px] font-medium', i <= step ? '' : 'text-muted-foreground')}>
-                  {s}
+                  {t(s)}
                 </span>
               </div>
               {i < STEPS.length - 1 && (
@@ -239,7 +249,7 @@ export function PublicBookingPage() {
         {/* Step 0: Service */}
         {step === 0 && (
           <div className="animate-slide-up">
-            <h2 className="mb-4 text-lg font-bold">Escolha o serviço</h2>
+            <h2 className="mb-4 text-lg font-bold">{t('Escolha o serviço')}</h2>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {services.map((s) => (
               <Card
@@ -268,16 +278,16 @@ export function PublicBookingPage() {
               </Card>
             ))}
             </div>
-            {!services.length && <Card className="p-8 text-center text-sm text-muted-foreground">Nenhum serviço disponível para agendamento.</Card>}
+            {!services.length && <Card className="p-8 text-center text-sm text-muted-foreground">{t('Nenhum serviço disponível para agendamento.')}</Card>}
           </div>
         )}
 
         {/* Step 1: Date & Time */}
         {step === 1 && (
           <div className="space-y-4 animate-slide-up">
-            <h2 className="text-lg font-bold">Escolha dia e horário</h2>
+            <h2 className="text-lg font-bold">{t('Escolha dia e horário')}</h2>
             <div>
-              <Label className="text-xs text-muted-foreground mb-2">Profissional (opcional)</Label>
+              <Label className="text-xs text-muted-foreground mb-2">{t('Profissional (opcional)')}</Label>
               <div className="flex flex-wrap gap-2 mb-4">
                 <button
                   onClick={() => setSelectedPro('')}
@@ -287,7 +297,7 @@ export function PublicBookingPage() {
                   )}
                   style={selectedPro === '' ? { backgroundColor: accent } : undefined}
                 >
-                  Qualquer
+                  {t('Qualquer')}
                 </button>
                 {professionals.map((p) => (
                   <button
@@ -305,7 +315,7 @@ export function PublicBookingPage() {
               </div>
             </div>
             <div>
-              <Label className="text-xs text-muted-foreground mb-2">Selecione o dia</Label>
+              <Label className="text-xs text-muted-foreground mb-2">{t('Selecione o dia')}</Label>
               <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-thin">
                 {dates.map((d) => (
                   <button
@@ -317,16 +327,16 @@ export function PublicBookingPage() {
                     )}
                     style={selectedDate === d.value ? { backgroundColor: accent } : undefined}
                   >
-                    <span className="text-[10px]">{d.dayName.substring(0, 3)}</span>
+                    <span className="text-[10px]">{t(d.dayName).substring(0, 3)}</span>
                     <span className="text-lg font-bold">{d.label.split('/')[0]}</span>
-                    <span className="text-[10px]">{new Date(`${d.value}T00:00:00`).toLocaleDateString('pt-BR', { month: 'short' })}</span>
+                    <span className="text-[10px]">{new Date(`${d.value}T00:00:00`).toLocaleDateString(language, { month: 'short' })}</span>
                   </button>
                 ))}
               </div>
             </div>
             {selectedDate && (
               <div className="animate-fade-in">
-                <Label className="text-xs text-muted-foreground mb-2">Horários disponíveis</Label>
+                <Label className="text-xs text-muted-foreground mb-2">{t('Horários disponíveis')}</Label>
                 <div className="grid grid-cols-4 gap-2">
                   {(selectedDayHours
                     ? createTimeSlots(selectedDayHours.start, selectedDayHours.end, defaultDuration)
@@ -361,15 +371,15 @@ export function PublicBookingPage() {
         {/* Step 2: Client data */}
         {step === 2 && (
           <div className="space-y-4 animate-slide-up">
-            <h2 className="text-lg font-bold">Seus dados</h2>
+            <h2 className="text-lg font-bold">{t('Seus dados')}</h2>
             <Card className="p-5 space-y-4">
               <div className="space-y-1.5">
-                <Label htmlFor="name">Nome completo</Label>
+                <Label htmlFor="name">{t('Nome completo')}</Label>
                 <Input
                   id="name"
                   value={clientName}
                   onChange={(e) => setClientName(e.target.value)}
-                  placeholder="Seu nome"
+                  placeholder={t('Seu nome')}
                 />
               </div>
               <div className="space-y-1.5">
@@ -383,11 +393,11 @@ export function PublicBookingPage() {
               </div>
             </Card>
             <div className="rounded-lg border p-4 space-y-2 text-sm">
-              <p className="font-semibold mb-1">Resumo:</p>
-              <InfoRow icon={Scissors} label="Serviço" value={selectedService?.name ?? ''} />
-              <InfoRow icon={Calendar} label="Data" value={dates.find((d) => d.value === selectedDate)?.label ?? ''} />
-              <InfoRow icon={Clock} label="Horário" value={selectedTime} />
-              <InfoRow icon={User} label="Profissional" value={selectedPro || 'Qualquer'} />
+              <p className="font-semibold mb-1">{t('Resumo:')}</p>
+              <InfoRow icon={Scissors} label={t('Serviço')} value={selectedService?.name ?? ''} />
+              <InfoRow icon={Calendar} label={t('Data')} value={dates.find((d) => d.value === selectedDate)?.label ?? ''} />
+              <InfoRow icon={Clock} label={t('Horário')} value={selectedTime} />
+              <InfoRow icon={User} label={t('Profissional')} value={selectedPro || t('Qualquer')} />
             </div>
           </div>
         )}
@@ -395,7 +405,7 @@ export function PublicBookingPage() {
         {/* Step 3: Confirmation */}
         {step === 3 && (
           <div className="space-y-4 animate-slide-up">
-            <h2 className="text-lg font-bold">Confirme seu agendamento</h2>
+            <h2 className="text-lg font-bold">{t('Confirme seu agendamento')}</h2>
             <Card className="p-5">
               <div className="flex items-center gap-3 mb-4">
                 <div className="flex h-14 w-14 items-center justify-center rounded-xl text-white font-bold" style={{ backgroundColor: accent }}>
@@ -407,14 +417,14 @@ export function PublicBookingPage() {
                 </div>
               </div>
               <div className="space-y-2 border-t pt-4">
-                <InfoRow icon={Scissors} label="Serviço" value={selectedService?.name ?? ''} />
-                <InfoRow icon={User} label="Profissional" value={selectedPro || 'Qualquer'} />
-                <InfoRow icon={Calendar} label="Data" value={dates.find((d) => d.value === selectedDate)?.label ?? ''} />
-                <InfoRow icon={Clock} label="Horário" value={selectedTime} />
-                <InfoRow icon={User} label="Nome" value={clientName} />
+                <InfoRow icon={Scissors} label={t('Serviço')} value={selectedService?.name ?? ''} />
+                <InfoRow icon={User} label={t('Profissional')} value={selectedPro || t('Qualquer')} />
+                <InfoRow icon={Calendar} label={t('Data')} value={dates.find((d) => d.value === selectedDate)?.label ?? ''} />
+                <InfoRow icon={Clock} label={t('Horário')} value={selectedTime} />
+                <InfoRow icon={User} label={t('Nome')} value={clientName} />
                 <InfoRow icon={Phone} label="WhatsApp" value={clientWhatsapp} />
                 <div className="flex items-center justify-between border-t pt-2 mt-2">
-                  <span className="font-semibold">Total</span>
+                  <span className="font-semibold">{t('Total')}</span>
                   <span className="font-bold text-lg" style={{ color: accent }}>
                     {selectedService ? formatCurrency(selectedService.price) : '—'}
                   </span>
@@ -423,6 +433,7 @@ export function PublicBookingPage() {
             </Card>
           </div>
         )}
+        <PublicStorefrontSections establishment={est} />
       </main>
 
       {/* Bottom nav */}
@@ -431,7 +442,7 @@ export function PublicBookingPage() {
           {step > 0 && !confirmed && (
             <Button variant="outline" disabled={saving} onClick={() => setStep((s) => s - 1)} className="flex-1">
               <ChevronLeft className="h-4 w-4 mr-1" />
-              Voltar
+              {t('Voltar')}
             </Button>
           )}
           {step < 3 && !confirmed && (
@@ -441,14 +452,14 @@ export function PublicBookingPage() {
               onClick={() => setStep((s) => s + 1)}
               style={canProceed() ? { backgroundColor: accent } : undefined}
             >
-              Continuar
+              {t('Continuar')}
               <ChevronRight className="h-4 w-4 ml-1" />
             </Button>
           )}
           {step === 3 && !confirmed && (
             <Button className="flex-1" disabled={saving || !appointmentsLoaded} onClick={() => void handleConfirm()} style={{ backgroundColor: accent }}>
               <Check className="h-4 w-4 mr-1" />
-              {saving ? 'Confirmando...' : 'Confirmar Agendamento'}
+              {saving ? t('Confirmando...') : t('Confirmar Agendamento')}
             </Button>
           )}
         </div>

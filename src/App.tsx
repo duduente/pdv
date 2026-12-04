@@ -10,10 +10,14 @@ import { PublicBookingPage } from './components/PublicBookingPage';
 import { PublicMenuPage } from './components/PublicMenuPage';
 import { PublicOrderTrackingPage } from './components/PublicOrderTrackingPage';
 import { Toaster } from './components/ui/sonner';
+import { LanguageProvider, useLanguage } from './i18n';
+import { LanguageSelector } from './components/LanguageSelector';
+import { GoogleCalendarReturn } from './components/GoogleCalendarReturn';
 
 function AppContent() {
   const { screen, selectedEstablishment } = useApp();
   const { user } = useAuth();
+  const { t } = useLanguage();
 
   const isPublicPage = screen === 'public-booking' || screen === 'public-menu';
   const isAdmin = screen === 'admin' && user?.role === 'super-admin';
@@ -29,10 +33,11 @@ function AppContent() {
               </div>
               <div>
                 <span className="block text-sm font-bold leading-tight">Kito PDV</span>
-                <span className="block text-[11px] text-muted-foreground">Gestão comercial</span>
+                <span className="block text-[11px] text-muted-foreground">{t('Gestão comercial')}</span>
               </div>
             </div>
-            {selectedEstablishment && <span className="ml-auto truncate text-sm font-medium text-muted-foreground">{selectedEstablishment.name}</span>}
+            <LanguageSelector className={selectedEstablishment ? 'ml-auto' : ''} />
+            {selectedEstablishment && <span className="truncate text-sm font-medium text-muted-foreground">{selectedEstablishment.name}</span>}
           </div>
         </header>
       )}
@@ -41,11 +46,11 @@ function AppContent() {
         <div className="flex h-[calc(100vh-3.5rem)] min-h-0 overflow-hidden">
           <aside className="flex h-full min-h-0 w-14 shrink-0 flex-col border-r border-slate-200/80 bg-white p-1.5 dark:border-slate-800 dark:bg-slate-900 sm:w-16 md:w-64 md:p-4">
             <div className="mb-6 hidden px-2 pt-2 md:block">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Administração</p>
-              <p className="mt-1 text-sm text-muted-foreground">Visão geral do sistema</p>
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t('Administração')}</p>
+              <p className="mt-1 text-sm text-muted-foreground">{t('Visão geral do sistema')}</p>
             </div>
             <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto">
-              <div title="Painel geral" className="flex items-center justify-center gap-3 rounded-lg bg-primary/10 px-2 py-2.5 text-sm font-medium text-primary md:justify-start md:px-3"><Layers className="h-4 w-4 shrink-0" /><span className="hidden md:block">Painel geral</span></div>
+              <div title={t('Painel geral')} className="flex items-center justify-center gap-3 rounded-lg bg-primary/10 px-2 py-2.5 text-sm font-medium text-primary md:justify-start md:px-3"><Layers className="h-4 w-4 shrink-0" /><span className="hidden md:block">{t('Painel geral')}</span></div>
             </nav>
             <div className="mt-auto shrink-0 border-t border-border/70 pt-2 md:pt-4"><UserMenu /></div>
           </aside>
@@ -64,7 +69,8 @@ function AppContent() {
 
 function AuthenticatedApp() {
   const { user, loading } = useAuth();
-  if (loading) return <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">Verificando sessão...</div>;
+  const { t } = useLanguage();
+  if (loading) return <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">{t('Verificando sessão...')}</div>;
   if (!user) return <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} storageKey="kito-pdv-theme"><LoginPage /></ThemeProvider>;
   return <AppProvider key={user.id}><ThemedAppContent /></AppProvider>;
 }
@@ -84,12 +90,15 @@ function App() {
   const trackingToken = new URLSearchParams(window.location.search).get('acompanhar');
 
   return (
-    <AuthProvider>
-      {trackingToken
-        ? <PublicOrderTrackingPage token={trackingToken} />
-        : <AuthenticatedApp />}
-      <Toaster position="top-right" richColors />
-    </AuthProvider>
+    <LanguageProvider>
+      <GoogleCalendarReturn />
+      <AuthProvider>
+        {trackingToken
+          ? <PublicOrderTrackingPage token={trackingToken} />
+          : <AuthenticatedApp />}
+        <Toaster position="top-right" richColors />
+      </AuthProvider>
+    </LanguageProvider>
   );
 }
 

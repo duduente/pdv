@@ -60,6 +60,30 @@ export interface EstablishmentTheme {
   name: string;
   logo: string;
   accentColor: string;
+  storefront?: StorefrontSettings;
+}
+
+export type StorefrontSectionType = 'about' | 'social' | 'location' | 'info' | 'custom';
+
+export interface StorefrontSection {
+  id: string;
+  type: StorefrontSectionType;
+  title: string;
+  enabled: boolean;
+  content: string;
+  instagram?: string;
+  facebook?: string;
+  tiktok?: string;
+  website?: string;
+  address?: string;
+  mapsUrl?: string;
+}
+
+export interface StorefrontSettings {
+  template: 'standard' | 'custom';
+  coverImage: string;
+  tagline: string;
+  sections: StorefrontSection[];
 }
 
 export interface Service {
@@ -82,12 +106,14 @@ export interface Appointment {
   id: string;
   clientName: string;
   service: string;
+  durationMinutes?: number;
   professional: string;
   date: string;
   time: string;
   whatsapp: string;
   status?: AppointmentStatus;
   paymentStatus?: AppointmentPaymentStatus;
+  googleCalendarPendingRevision?: string;
 }
 
 export interface WorkingHours {
@@ -112,6 +138,17 @@ export interface MenuItem {
   unitCost?: number;
   category: string;
   image: string;
+  ingredients?: MenuIngredient[];
+}
+
+export interface MenuIngredient {
+  productId: string;
+  quantity: number;
+}
+
+export interface StockConsumption {
+  productId: string;
+  quantity: number;
 }
 
 export interface MenuCategory {
@@ -122,6 +159,7 @@ export interface MenuCategory {
 export interface Product {
   id: string;
   name: string;
+  barcode?: string;
   price: number;
   unitCost?: number;
   stock: number;
@@ -150,6 +188,7 @@ export interface SaleItem {
   quantity: number;
   sourceRecordId?: string;
   professional?: string;
+  stockConsumptions?: StockConsumption[];
 }
 
 export type PaymentMethod = 'dinheiro' | 'pix' | 'credito' | 'debito' | 'outro';

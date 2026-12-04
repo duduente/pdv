@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Ban, Bike, Bell, Check, ChevronDown, Clock3, Pencil, Plus, Printer, Truck, UserRound, Volume2, VolumeX, X } from 'lucide-react';
 import { useAuth } from '@/auth/AuthContext';
 import { useApp } from '@/store';
-import { formatCurrency, menuItems as initialMenuItems } from '@/mockData';
+import { formatCurrency, menuItems as initialMenuItems, products as initialProducts } from '@/mockData';
 import { PERSISTENT_STATE_ERROR_EVENT, syncPersistentState, usePersistentState } from '@/hooks/usePersistentState';
 import { commitEmployeeRecords, type AtomicRecordOperation } from '@/lib/atomicEmployeeRecords';
 import { supabase } from '@/lib/supabase';
 import type {
-  CashRegisterData, CashSale, DeliveryDriver, DeliverySettings, DeliveryStatus,
-  MenuItem, MenuOrder, PaymentMethod, PaymentSplit, SaleItem,
+  CashRegisterData, CashSale, DeliveryDriver, DeliverySettings, DeliveryStatus, InventoryMovement,
+  MenuItem, MenuOrder, PaymentMethod, PaymentSplit, Product, SaleItem,
 } from '@/types';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -26,6 +26,7 @@ import { digitsOnly, formatPostalCode, lookupPostalAddress } from '@/lib/brazil'
 import { applyDeliveryOrderEdits } from '@/lib/criticalFlows';
 import { appendAuditEvent, createAuditEvent, describeOrderChanges } from '@/lib/auditLog';
 import { printDeliveryOrder } from '@/lib/orderPrinting';
+import { applySaleInventory, attachMenuRecipeSnapshots, describeIngredientShortages } from '@/lib/menuInventory';
 
 const EMPTY_REGISTER: CashRegisterData = { activeSessionId: null, sessions: [], sales: [], movements: [] };
 const DEFAULT_SETTINGS: DeliverySettings = { deliveryFee: 0, menuHelpEnabled: false };
@@ -117,6 +118,14 @@ export function DeliveryModule() {
   const ordersStorageKey = `menu-orders:${establishmentId}`;
   const [orders, setOrders, ordersLoaded, ordersSnapshot] = usePersistentState<MenuOrder[]>(ordersStorageKey, []);
   const [register, setRegister, registerLoaded, registerSnapshot] = usePersistentState<CashRegisterData>(`cash-register:${establishmentId}`, EMPTY_REGISTER);
+  const [products, setProducts, productsLoaded, productsSnapshot] = usePersistentState<Product[]>(
+    `inventory:${establishmentId}`,
+    selectedEstablishment?.slug === 'mercadinho-central' ? initialProducts : [],
+  );
+  const [inventoryMovements, setInventoryMovements, movementsLoaded, movementsSnapshot] = usePersistentState<InventoryMovement[]>(
+    `inventory-movements:${establishmentId}`,
+    [],
+  );
   const [drivers] = usePersistentState<DeliveryDriver[]>(`delivery-drivers:${establishmentId}`, []);
   const [employeeRoster, , employeeRosterLoaded, rosterSnapshot] = usePersistentState<EmployeeRosterEntry[]>(
     `employee-roster:${establishmentId}`, [], { readOnly: true },
@@ -337,7 +346,7 @@ export function DeliveryModule() {
   }, [orders, setOrders]);
 
   if (!selectedEstablishment) return null;
-  if (!registerLoaded || !ordersLoaded) return <p>Carregando pedidos e caixa...</p>;
+  if (!registerLoaded || !ordersLoaded || !productsLoaded || !movementsLoaded) return <p>Carregando pedidos e caixa...</p>;
 
   const accentBorderStyle = getAccentBorderStyle(selectedEstablishment.theme.accentColor);
   const deliveryOrders = orders
@@ -621,7 +630,7 @@ export function DeliveryModule() {
     const deliveryFeeValue = Math.max(0, order.deliveryFee ?? 0);
     const total = Math.round((order.total + deliveryFeeValue) * 100) / 100;
     const saleId = createId();
-    const saleItems: SaleItem[] = [
+    const saleItems: SaleItem[] = attachMenuRecipeSnapshots([
       ...order.items.map((item) => ({
         ...item,
         unitCost: item.unitCost ?? menuItems.find((menuItem) => menuItem.id === item.productId)?.unitCost,
@@ -635,7 +644,7 @@ export function DeliveryModule() {
         quantity: 1,
         sourceRecordId: order.id,
       }] : []),
-    ];
+    ], menuItems);
     const sale: CashSale = {
       id: saleId,
       establishmentId,
@@ -652,6 +661,7 @@ export function DeliveryModule() {
       amountReceived: total + change,
       change,
     };
+    const stockChange = applySaleInventory(sale, products, sale.createdAt, createId);
     const occurredAt = new Date().toISOString();
     const saleEvent = createAuditEvent(user, {
       entityType: 'sale',
@@ -679,10 +689,16 @@ export function DeliveryModule() {
         { snapshot: { ...registerSnapshot, value: register }, value: updatedRegister, write: true },
         { snapshot: { ...ordersSnapshot, value: orders }, value: updatedOrders, write: true },
       ];
+      if (stockChange.movements.length) operations.push(
+        { snapshot: { ...productsSnapshot, value: products }, value: stockChange.products, write: true },
+        { snapshot: { ...movementsSnapshot, value: inventoryMovements }, value: [...inventoryMovements, ...stockChange.movements], write: true },
+      );
       if (attribution.employeeId) operations.push({ snapshot: { ...rosterSnapshot, value: employeeRoster }, write: false });
       try {
         await commitEmployeeRecords(establishmentId, operations);
-        for (const operation of operations) if (operation.write) syncPersistentState(operation.snapshot.key, operation.value);
+        for (const operation of operations) {
+          if (operation.write) syncPersistentState(operation.snapshot.key, operation.value);
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Falha ao salvar o pagamento.';
         window.dispatchEvent(new CustomEvent(PERSISTENT_STATE_ERROR_EVENT, {
@@ -693,9 +709,16 @@ export function DeliveryModule() {
     } else {
       setRegister(updatedRegister);
       setOrders(updatedOrders);
+      if (stockChange.movements.length) {
+        setProducts(stockChange.products);
+        setInventoryMovements((current) => [...current, ...stockChange.movements]);
+      }
     }
     setPaymentOrder(null);
     toast.success('Pagamento finalizado e registrado no caixa');
+    if (stockChange.shortages.length) {
+      toast.warning(`Estoque insuficiente após venda: ${describeIngredientShortages(stockChange.shortages)}`);
+    }
     return true;
   };
 

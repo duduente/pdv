@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CalendarClock, Plus, Clock, DollarSign, Scissors, Users,
   Copy, Check, ExternalLink, Trash2, Calendar as CalIcon, Pencil,
@@ -7,7 +7,9 @@ import { useApp } from '@/store';
 import { useAuth } from '@/auth/AuthContext';
 import { services as initialServices, professionals as initialPros, appointments as initialAppts, workingHours as initialHours, formatCurrency } from '@/mockData';
 import type { Service, Professional, Appointment, AppointmentStatus, CashRegisterData, WorkingHours } from '@/types';
-import { syncPersistentState, usePersistentState } from '@/hooks/usePersistentState';
+import { PERSISTENT_STATE_SAVED_EVENT, syncPersistentState, usePersistentState } from '@/hooks/usePersistentState';
+import { commitEmployeeRecords } from '@/lib/atomicEmployeeRecords';
+import { queueCalendarSync, startGoogleCalendarConnection, syncCalendarAppointment } from '@/lib/googleCalendar';
 import { supabase } from '@/lib/supabase';
 import { EMPTY_STORE_FINANCES, type StoreFinances } from '@/lib/storeFinances';
 import type { EmployeeProfile, EmployeeRosterEntry } from '@/lib/employeeSettlement';
@@ -517,18 +519,45 @@ function ProfessionalsForm({ items, loaded, add }: {
   );
 }
 
+function appointmentStart(date: string, time: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return null;
+  const [year, month, day] = date.split('-').map(Number);
+  const [hour, minute] = time.split(':').map(Number);
+  const value = Date.UTC(year, month - 1, day, hour, minute);
+  const parsed = new Date(value);
+  return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day
+    ? value / 60_000 : null;
+}
+
+function hasProfessionalOverlap(candidate: Appointment, appointments: Appointment[]): boolean {
+  const start = appointmentStart(candidate.date, candidate.time);
+  const candidateDuration = candidate.durationMinutes;
+  if (start === null || candidateDuration === undefined) return true;
+  return appointments.some((appointment) => {
+    if (appointment.status === 'cancelled'
+      || (appointment.professional !== candidate.professional && appointment.professional !== 'Qualquer profissional')) return false;
+    const otherStart = appointmentStart(appointment.date, appointment.time);
+    if (otherStart === null) return true;
+    if (Math.abs(otherStart - start) >= 1440) return false;
+    const duration = appointment.durationMinutes;
+    if (duration === undefined || !Number.isInteger(duration) || duration < 1 || duration > 1440) return true;
+    return start < otherStart + duration && otherStart < start + candidateDuration;
+  });
+}
+
 function CalendarTab() {
   const { selectedEstablishment } = useApp();
+  const { user } = useAuth();
   const isBarbershop = selectedEstablishment?.slug === 'barbearia-estilo';
-  const [appts, setAppts, appointmentsLoaded] = usePersistentState<Appointment[]>(
+  const [appts, setAppts, appointmentsLoaded, appointmentsSnapshot] = usePersistentState<Appointment[]>(
     `appointments:${selectedEstablishment?.id ?? 'default'}`,
     isBarbershop ? initialAppts : [],
   );
-  const [services] = usePersistentState<Service[]>(
+  const [services, , servicesLoaded] = usePersistentState<Service[]>(
     `services:${selectedEstablishment?.id ?? 'default'}`,
     isBarbershop ? initialServices : [],
   );
-  const [professionals] = usePersistentState<Professional[]>(
+  const [professionals, , professionalsLoaded] = usePersistentState<Professional[]>(
     `professionals:${selectedEstablishment?.id ?? 'default'}`,
     isBarbershop ? initialPros : [],
     { readOnly: true },
@@ -544,14 +573,186 @@ function CalendarTab() {
   const [showHistory, setShowHistory] = useState(false);
   const [selectedProfessional, setSelectedProfessional] = useState('');
   const [draft, setDraft] = useState<Appointment | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const [calendarReview, setCalendarReview] = useState<Record<string, string[]>>({});
+  const [calendarReviewError, setCalendarReviewError] = useState('');
+  const [reviewRefresh, setReviewRefresh] = useState(0);
+  const [syncingIds, setSyncingIds] = useState<string[]>([]);
+  const syncQueues = useRef(new Map<string, Promise<void>>());
+  const [connecting, setConnecting] = useState(false);
+  const connectingRef = useRef(false);
+  const isRemoteUser = Boolean(user && !user.isDemo);
+
+  const connectGoogleCalendar = async () => {
+    if (!selectedEstablishment || connectingRef.current) return;
+    connectingRef.current = true;
+    setConnecting(true);
+    try {
+      const url = await startGoogleCalendarConnection(selectedEstablishment.id);
+      window.location.assign(url);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Não foi possível iniciar a conexão com o Google Agenda.');
+      connectingRef.current = false;
+      setConnecting(false);
+    }
+  };
+
+  useEffect(() => {
+    const tenantId = selectedEstablishment?.id;
+    const client = supabase;
+    if (!tenantId || !client || !isRemoteUser) return;
+    let active = true;
+    let requestId = 0;
+    const loadReviews = async () => {
+      const currentRequest = ++requestId;
+      try {
+        const { data, error } = await client.from('appointment_staff_links')
+          .select('appointment_id, staff_user_id, professional_name, staff_review_reason, sync_review_reason')
+          .eq('tenant_id', tenantId);
+        if (!active || currentRequest !== requestId) return;
+        if (error) {
+          setCalendarReviewError(error.message);
+          return;
+        }
+        const reviews: Record<string, string[]> = {};
+        for (const row of data ?? []) {
+          const staffReason = row.staff_review_reason
+            ?? (!row.staff_user_id && row.professional_name !== 'Qualquer profissional' ? 'staff_not_found' : null);
+          const reasons = [staffReason, row.sync_review_reason].filter((reason): reason is string => Boolean(reason));
+          if (reasons.length) reviews[row.appointment_id] = reasons;
+        }
+        setCalendarReview(reviews);
+        setCalendarReviewError('');
+      } catch (error) {
+        if (active && currentRequest === requestId) {
+          setCalendarReviewError(error instanceof Error ? error.message : 'Erro ao consultar as revisões.');
+        }
+      }
+    };
+    void loadReviews();
+    const onSaved = (event: Event) => {
+      const detail = (event as CustomEvent<{ key: string }>).detail;
+      if (detail?.key === `appointments:${tenantId}` || detail?.key === `store-finances:${tenantId}`) {
+        void loadReviews();
+      }
+    };
+    window.addEventListener(PERSISTENT_STATE_SAVED_EVENT, onSaved);
+    const timer = window.setInterval(() => { void loadReviews(); }, 30_000);
+    return () => {
+      active = false;
+      window.removeEventListener(PERSISTENT_STATE_SAVED_EVENT, onSaved);
+      window.clearInterval(timer);
+    };
+  }, [selectedEstablishment?.id, user?.id, isRemoteUser, reviewRefresh]);
+
+  const reviewMessage = (reason: string) => {
+    switch (reason) {
+      case 'staff_not_found': return 'Funcionário sem subusuário ativo vinculado. Revise o cadastro em Funcionários.';
+      case 'staff_ambiguous': return 'Há mais de um funcionário ativo com esse nome. Revise os cadastros.';
+      case 'paid': return 'Alteração no Google Agenda em atendimento pago. Revise manualmente.';
+      case 'overlap': return 'Alteração no Google Agenda causa conflito de horário. Revise manualmente.';
+      case 'changed_in_pdv': return 'O agendamento mudou no PDV durante a sincronização. Revise manualmente.';
+      case 'staff_changed': return 'O profissional mudou durante a sincronização. Revise manualmente.';
+      case 'changed_in_google': return 'O evento foi alterado no Google Agenda. Revise manualmente.';
+      case 'duration_unknown':
+      case 'conflict_unknown': return 'Não foi possível confirmar a duração ou a disponibilidade. Revise manualmente.';
+      default: return `A sincronização precisa de revisão: ${reason}`;
+    }
+  };
   
   const visibleAppointments = appts
     .filter((appointment) => (showHistory || appointment.date === selectedDate))
     .filter((appointment) => !selectedProfessional || appointment.professional === selectedProfessional)
     .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
 
-  const saveAppointment = () => {
-    if (!draft) return;
+  const startAppointment = () => {
+    setCreating(true);
+    setDraft({
+      id: globalThis.crypto?.randomUUID?.() ?? `appointment-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      clientName: '', whatsapp: '', service: '', professional: '', date: selectedDate,
+      time: '', status: 'confirmed', paymentStatus: 'unpaid',
+    });
+  };
+
+  const synchronize = (appointment: Appointment) => {
+    if (!selectedEstablishment) return;
+    const tenantId = selectedEstablishment.id;
+    const previous = syncQueues.current.get(appointment.id) ?? Promise.resolve();
+    setSyncingIds((ids) => ids.includes(appointment.id) ? ids : [...ids, appointment.id]);
+    const next = previous.then(async () => {
+      try {
+        const result = await syncCalendarAppointment(tenantId, appointment);
+        if (result.outcome === 'review') {
+          toast.error(`Google Agenda: ${reviewMessage(result.reason)}`);
+        } else if (result.outcome === 'changed') {
+          toast.error('O agendamento mudou durante a sincronização e continua pendente.');
+        } else {
+          toast.success('Agendamento sincronizado com o Google Agenda.');
+        }
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'Falha ao sincronizar com o Google Agenda.');
+      } finally {
+        setReviewRefresh((value) => value + 1);
+      }
+    }).finally(() => {
+      if (syncQueues.current.get(appointment.id) === next) {
+        syncQueues.current.delete(appointment.id);
+        setSyncingIds((ids) => ids.filter((id) => id !== appointment.id));
+      }
+    });
+    syncQueues.current.set(appointment.id, next);
+  };
+
+  const saveAppointment = async () => {
+    if (!draft || savingRef.current) return;
+
+    if (creating) {
+      const matchingServices = services.filter((service) => service.name === draft.service);
+      if (!draft.clientName.trim() || appointmentStart(draft.date, draft.time) === null || matchingServices.length !== 1
+        || !draft.professional || professionals.filter((professional) => professional.name === draft.professional).length !== 1) {
+        toast.error('Informe cliente, serviço, profissional, data e horário válidos.');
+        return;
+      }
+      const duration = matchingServices[0].duration;
+      if (!Number.isInteger(duration) || duration < 1 || duration > 1440) {
+        toast.error('Cadastre uma duração válida para o serviço antes de agendar.');
+        return;
+      }
+      const normalized = { ...draft, clientName: draft.clientName.trim(), whatsapp: draft.whatsapp.trim(), durationMinutes: duration };
+      const appointment = supabase && isRemoteUser ? queueCalendarSync(normalized) : normalized;
+      if (slotMode === 'per-professional' && hasProfessionalOverlap(appointment, appts)) {
+        toast.error('Este profissional já possui um atendimento neste intervalo ou há duração desconhecida.');
+        return;
+      }
+      const updatedAppointments = [...appts, appointment];
+      savingRef.current = true;
+      setSaving(true);
+      try {
+        if (supabase && isRemoteUser && selectedEstablishment) {
+          await commitEmployeeRecords(selectedEstablishment.id, [{
+            snapshot: { ...appointmentsSnapshot, value: appts }, value: updatedAppointments, write: true,
+          }]);
+          syncPersistentState(`appointments:${selectedEstablishment.id}`, updatedAppointments);
+        } else {
+          setAppts(updatedAppointments);
+        }
+        setSelectedDate(appointment.date);
+        setSelectedProfessional('');
+        setShowHistory(false);
+        setDraft(null);
+        setCreating(false);
+        toast.success('Agendamento criado.');
+        if (supabase && isRemoteUser && selectedEstablishment) void synchronize(appointment);
+      } catch (error) {
+        toast.error(`Não foi possível criar o agendamento. ${error instanceof Error ? error.message : 'Tente novamente.'}`);
+      } finally {
+        savingRef.current = false;
+        setSaving(false);
+      }
+      return;
+    }
     
     const hasConflict = draft.status !== 'cancelled' && appts.some((appointment) =>
       appointment.id !== draft.id && appointment.status !== 'cancelled' &&
@@ -566,11 +767,30 @@ function CalendarTab() {
       return; 
     }
     
-    setAppts((current) => current.map((appointment) => appointment.id === draft.id ? draft : appointment));
-    setSelectedDate(draft.date);
-    setShowHistory(false);
-    setDraft(null);
-    toast.success('Agendamento atualizado');
+    const appointment = supabase && isRemoteUser ? queueCalendarSync(draft) : draft;
+    const updatedAppointments = appts.map((item) => item.id === appointment.id ? appointment : item);
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      if (supabase && isRemoteUser && selectedEstablishment) {
+        await commitEmployeeRecords(selectedEstablishment.id, [{
+          snapshot: { ...appointmentsSnapshot, value: appts }, value: updatedAppointments, write: true,
+        }]);
+        syncPersistentState(`appointments:${selectedEstablishment.id}`, updatedAppointments);
+      } else {
+        setAppts(updatedAppointments);
+      }
+      setSelectedDate(appointment.date);
+      setShowHistory(false);
+      setDraft(null);
+      toast.success('Agendamento atualizado');
+      if (supabase && isRemoteUser && selectedEstablishment) void synchronize(appointment);
+    } catch (error) {
+      toast.error(`Não foi possível atualizar o agendamento. ${error instanceof Error ? error.message : 'Tente novamente.'}`);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   const statusLabel = (appointment: Appointment) => {
@@ -585,16 +805,35 @@ function CalendarTab() {
 
   return (
     <div className="space-y-4">
+      {isRemoteUser && supabase && <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
+        <div>
+          <p className="font-semibold">Google Agenda</p>
+          <p className="text-sm text-muted-foreground">
+            Cada profissional deve entrar com seu próprio subusuário vinculado a um funcionário ativo e conectar sua conta Google.
+          </p>
+        </div>
+        <Button type="button" variant="outline" disabled={connecting} onClick={() => { void connectGoogleCalendar(); }}>
+          {connecting ? 'Conectando...' : 'Conectar Google Agenda'}
+        </Button>
+      </Card>}
+      {calendarReviewError && <p role="alert" className="text-sm text-destructive">
+        Não foi possível consultar as revisões da agenda: {calendarReviewError}
+      </p>}
       <Card className="p-5">
         <div className="mb-4 flex flex-col gap-3">
-          <div>
-            <h3 className="flex items-center gap-2 font-semibold mb-1">
-              <CalIcon className="h-4 w-4 text-primary" />
-              Agenda e histórico
-            </h3>
-            <p className="text-sm text-muted-foreground">
-              Filtre atendimentos por data, funcionário e acompanhe pagamento.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="flex items-center gap-2 font-semibold mb-1">
+                <CalIcon className="h-4 w-4 text-primary" />
+                Agenda e histórico
+              </h3>
+              <p className="text-sm text-muted-foreground">
+                Filtre atendimentos por data, funcionário e acompanhe pagamento.
+              </p>
+            </div>
+            <Button type="button" onClick={startAppointment} disabled={!servicesLoaded || !professionalsLoaded}>
+              <Plus className="mr-1 h-4 w-4" />Novo agendamento
+            </Button>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <label className="space-y-1 text-xs font-medium">
@@ -647,7 +886,23 @@ function CalendarTab() {
                 <p className="text-xs text-muted-foreground">
                   {new Date(`${appointment.date}T00:00:00`).toLocaleDateString('pt-BR')}
                 </p>
+                {calendarReview[appointment.id] && (
+                  <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                    Google Agenda — revisão necessária: {calendarReview[appointment.id].map(reviewMessage).join(' ')}
+                  </p>
+                )}
+                {appointment.googleCalendarPendingRevision && (
+                  <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                    Google Agenda — sincronização pendente.
+                  </p>
+                )}
               </div>
+              {appointment.googleCalendarPendingRevision && isRemoteUser && (
+                <Button type="button" size="sm" variant="outline" disabled={syncingIds.includes(appointment.id)}
+                  onClick={() => { void synchronize(appointment); }}>
+                  {syncingIds.includes(appointment.id) ? 'Sincronizando...' : 'Tentar sincronizar novamente'}
+                </Button>
+              )}
               <Badge 
                 variant="outline" 
                 className={
@@ -666,7 +921,7 @@ function CalendarTab() {
                 type="button" 
                 size="icon" 
                 variant="ghost" 
-                onClick={() => setDraft({ ...appointment })} 
+                onClick={() => { setCreating(false); setDraft({ ...appointment }); }}
                 aria-label={`Editar agendamento de ${appointment.clientName}`}
               >
                 <Pencil className="h-4 w-4" />
@@ -681,21 +936,21 @@ function CalendarTab() {
         </div>
       </Card>
 
-      <Dialog open={draft !== null} onOpenChange={(open) => { if (!open) setDraft(null); }}>
+      <Dialog open={draft !== null} onOpenChange={(open) => { if (!open && !saving) { setDraft(null); setCreating(false); } }}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>Editar agendamento</DialogTitle>
+            <DialogTitle>{creating ? 'Novo agendamento' : 'Editar agendamento'}</DialogTitle>
             <DialogDescription>
-              Atualize os dados do atendimento e seu status.
+              {creating ? 'Informe os dados do atendimento.' : 'Atualize os dados do atendimento e seu status.'}
               {slotMode === 'per-professional' && (
-                <div className="mt-2 p-2 bg-blue-50 text-blue-700 text-xs rounded">
+                <span className="mt-2 block rounded bg-blue-50 p-2 text-xs text-blue-700">
                   <strong>Modo atual:</strong> 1 slot por funcionário. Apenas um agendamento por horário e funcionário.
-                </div>
+                </span>
               )}
               {slotMode === 'per-appointment' && (
-                <div className="mt-2 p-2 bg-green-50 text-green-700 text-xs rounded">
+                <span className="mt-2 block rounded bg-green-50 p-2 text-xs text-green-700">
                   <strong>Modo atual:</strong> 1 slot por agendamento. Múltiplos clientes podem marcar o mesmo horário.
-                </div>
+                </span>
               )}
             </DialogDescription>
           </DialogHeader>
@@ -719,9 +974,20 @@ function CalendarTab() {
                 Serviço
                 <select 
                   value={draft.service} 
-                  onChange={(event) => setDraft({ ...draft, service: event.target.value })} 
+                  onChange={(event) => {
+                    const serviceName = event.target.value;
+                    const matches = services.filter((service) => service.name === serviceName);
+                    const duration = matches.length === 1 ? matches[0].duration : undefined;
+                    setDraft({
+                      ...draft,
+                      service: serviceName,
+                      durationMinutes: duration !== undefined && Number.isInteger(duration) && duration > 0 && duration <= 1440
+                        ? duration : undefined,
+                    });
+                  }}
                   className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
                 >
+                  {creating && <option value="">Selecione um serviço</option>}
                   {services.map((service) => (
                     <option key={service.id} value={service.name}>
                       {service.name}
@@ -736,7 +1002,7 @@ function CalendarTab() {
                   onChange={(event) => setDraft({ ...draft, professional: event.target.value })} 
                   className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
                 >
-                  <option value="Qualquer profissional">Qualquer profissional</option>
+                  {creating ? <option value="">Selecione um profissional</option> : <option value="Qualquer profissional">Qualquer profissional</option>}
                   {professionals.map((professional) => (
                     <option key={professional.id} value={professional.name}>
                       {professional.name}
@@ -760,38 +1026,45 @@ function CalendarTab() {
                   onChange={(event) => setDraft({ ...draft, time: event.target.value })} 
                 />
               </label>
-              <label className="space-y-1 text-sm font-medium sm:col-span-2">
-                Status
-                <select 
-                  value={draft.status ?? 'confirmed'} 
-                  onChange={(event) => setDraft({ ...draft, status: event.target.value as AppointmentStatus })} 
-                  className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-                >
-                  <option value="pending">Pendente</option>
-                  <option value="confirmed">Confirmado</option>
-                  <option value="completed">Concluído</option>
-                  <option value="cancelled">Cancelado</option>
-                </select>
-              </label>
+              {!creating && (
+                <label className="space-y-1 text-sm font-medium sm:col-span-2">
+                  Status
+                  <select
+                    value={draft.status ?? 'confirmed'}
+                    onChange={(event) => setDraft({ ...draft, status: event.target.value as AppointmentStatus })}
+                    className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  >
+                    <option value="pending">Pendente</option>
+                    <option value="confirmed">Confirmado</option>
+                    <option value="completed">Concluído</option>
+                    <option value="cancelled">Cancelado</option>
+                  </select>
+                </label>
+              )}
               <p className="text-xs text-muted-foreground sm:col-span-2">
                 Pagamento: {draft.paymentStatus === 'paid' ? 'Pago' : 'Pendente'}. 
                 O status de pagamento é atualizado pelo caixa.
               </p>
+              {isRemoteUser && <p className="text-xs text-muted-foreground sm:col-span-2">
+                O atendimento será salvo no PDV antes de tentar sincronizar com o Google Agenda.
+              </p>}
             </div>
           )}
           <DialogFooter>
             <Button 
               type="button" 
               variant="outline" 
-              onClick={() => setDraft(null)}
+              onClick={() => { setDraft(null); setCreating(false); }}
+              disabled={saving}
             >
               Cancelar
             </Button>
             <Button 
               type="button" 
-              onClick={saveAppointment}
+              onClick={() => { void saveAppointment(); }}
+              disabled={saving}
             >
-              Salvar alterações
+              {saving ? 'Salvando...' : creating ? 'Criar agendamento' : 'Salvar alterações'}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -19,6 +19,14 @@ describe('admin user function CORS', () => {
     }
   });
 
+  it('accepts additional exact origins without replacing the existing list', () => {
+    const original = 'https://app.example.com';
+    const extra = 'https://dev.example.com';
+    expect(getCorsHeaders(original, original, extra)['Access-Control-Allow-Origin']).toBe(original);
+    expect(getCorsHeaders(extra, original, extra)['Access-Control-Allow-Origin']).toBe(extra);
+    expect(getCorsHeaders('https://dev.example.com.evil.example.com', original, extra)['Access-Control-Allow-Origin']).toBeUndefined();
+  });
+
   it('preserves the local default and does not allow browser origins for an empty list', () => {
     expect(getCorsHeaders('http://localhost:8080', undefined)['Access-Control-Allow-Origin']).toBe('http://localhost:8080');
     expect(getCorsHeaders('http://localhost:8080', '')['Access-Control-Allow-Origin']).toBeUndefined();

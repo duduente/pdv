@@ -5,8 +5,8 @@ import {
 } from 'lucide-react';
 import { useApp } from '@/store';
 import { useAuth } from '@/auth/AuthContext';
-import { menuItems as initialItems, menuCategories as initialCats, formatCurrency } from '@/mockData';
-import type { MenuItem, MenuCategory } from '@/types';
+import { menuItems as initialItems, menuCategories as initialCats, products as initialProducts, formatCurrency } from '@/mockData';
+import type { MenuItem, MenuCategory, MenuIngredient, Product } from '@/types';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { uploadProductImage } from '@/lib/imageUpload';
 import { Card } from '@/components/ui/card';
@@ -93,12 +93,18 @@ function ItemsTab() {
     `menu-items:${selectedEstablishment?.id ?? 'default'}`,
     isBurgerHouse ? initialItems : [],
   );
+  const [inventory, , inventoryLoaded] = usePersistentState<Product[]>(
+    `inventory:${selectedEstablishment?.id ?? 'default'}`,
+    selectedEstablishment?.slug === 'mercadinho-central' ? initialProducts : [],
+    { readOnly: true },
+  );
   const [name, setName] = useState('');
   const [desc, setDesc] = useState('');
   const [price, setPrice] = useState('');
   const [unitCost, setUnitCost] = useState('');
   const [cat, setCat] = useState(initialCats[0]?.name ?? '');
   const [image, setImage] = useState('');
+  const [ingredients, setIngredients] = useState<MenuIngredient[]>([]);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -111,6 +117,7 @@ function ItemsTab() {
     setPrice('');
     setUnitCost('');
     setImage('');
+    setIngredients([]);
     setCat(initialCats[0]?.name ?? '');
     setEditorOpen(false);
   };
@@ -122,6 +129,7 @@ function ItemsTab() {
     setPrice('');
     setUnitCost('');
     setImage('');
+    setIngredients([]);
     setCat(initialCats[0]?.name ?? '');
     setEditorOpen(true);
   };
@@ -136,9 +144,13 @@ function ItemsTab() {
       toast.error('A imagem deve ter até 8 MB.');
       return;
     }
+    if (!selectedEstablishment) {
+      toast.error('Selecione uma loja para carregar a foto.');
+      return;
+    }
     setUploadingImage(true);
     try {
-      const imageUrl = await uploadProductImage('product-images', user.id, Boolean(user.isDemo), file);
+      const imageUrl = await uploadProductImage('product-images', selectedEstablishment.id, Boolean(user.isDemo), file);
       setImage(imageUrl);
       toast.success('Foto carregada com sucesso!');
     } catch (reason) {
@@ -160,6 +172,18 @@ function ItemsTab() {
       toast.error('O custo deve ser um valor maior ou igual a zero');
       return;
     }
+    if (ingredients.some((ingredient) => !ingredient.productId || !Number.isFinite(ingredient.quantity) || ingredient.quantity <= 0)) {
+      toast.error('Selecione cada ingrediente e informe uma quantidade maior que zero.');
+      return;
+    }
+    if (new Set(ingredients.map((ingredient) => ingredient.productId)).size !== ingredients.length) {
+      toast.error('Cada produto do estoque pode aparecer apenas uma vez na ficha técnica.');
+      return;
+    }
+    if (ingredients.some((ingredient) => !inventory.some((product) => product.id === ingredient.productId))) {
+      toast.error('Um ingrediente não está mais cadastrado no estoque. Atualize a ficha técnica.');
+      return;
+    }
     const nextItem: MenuItem = {
       id: editingId ?? `m${Date.now()}`,
       name: name.trim(),
@@ -168,6 +192,7 @@ function ItemsTab() {
       unitCost: numericUnitCost === undefined ? undefined : Math.round(numericUnitCost * 100) / 100,
       category: cat.trim(),
       image: image.trim(),
+      ...(ingredients.length ? { ingredients: ingredients.map((ingredient) => ({ ...ingredient })) } : {}),
     };
     setItems((current) => editingId
       ? current.map((item) => item.id === editingId ? nextItem : item)
@@ -189,6 +214,7 @@ function ItemsTab() {
     setUnitCost(item.unitCost === undefined ? '' : String(item.unitCost));
     setCat(item.category);
     setImage(item.image);
+    setIngredients(item.ingredients?.map((ingredient) => ({ ...ingredient })) ?? []);
     setEditorOpen(true);
   };
 
@@ -258,6 +284,60 @@ function ItemsTab() {
               <label className="space-y-1 text-sm font-medium">Custo unitário (R$)<CurrencyInput value={unitCost.trim() ? Number(unitCost) : null} onValueChange={(value) => setUnitCost(value === null ? '' : String(value))} placeholder="Opcional" /><span className="block text-xs font-normal text-muted-foreground">Usado apenas nos relatórios internos.</span></label>
               <label className="space-y-1 text-sm font-medium sm:col-span-2">Descrição<Input value={desc} onChange={(event) => setDesc(event.target.value)} placeholder="Ingredientes e detalhes" /></label>
               <label className="space-y-1 text-sm font-medium">Categoria<Input value={cat} onChange={(event) => setCat(event.target.value)} placeholder="Burgers" /></label>
+              <div className="space-y-2 sm:col-span-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-medium">Ficha técnica / ingredientes</p>
+                    <p className="text-xs font-normal text-muted-foreground">A quantidade usa a unidade cadastrada no estoque e será baixada ao registrar a venda.</p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!inventoryLoaded || !inventory.length}
+                    onClick={() => setIngredients((current) => [...current, { productId: '', quantity: 1 }])}
+                  >
+                    <Plus className="mr-1 h-4 w-4" />Ingrediente
+                  </Button>
+                </div>
+                {!inventoryLoaded && <p className="text-xs text-muted-foreground">Carregando estoque...</p>}
+                {inventoryLoaded && !inventory.length && <p className="text-xs text-muted-foreground">Cadastre produtos no estoque antes de criar a ficha técnica.</p>}
+                {ingredients.map((ingredient, index) => {
+                  const product = inventory.find((entry) => entry.id === ingredient.productId);
+                  return (
+                    <div key={`${ingredient.productId}-${index}`} className="flex items-center gap-2">
+                      <select
+                        aria-label={`Ingrediente ${index + 1}`}
+                        className="h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-sm"
+                        value={ingredient.productId}
+                        onChange={(event) => setIngredients((current) => current.map((entry, entryIndex) => entryIndex === index
+                          ? { ...entry, productId: event.target.value }
+                          : entry))}
+                      >
+                        <option value="">Selecione do estoque</option>
+                        {inventory.map((entry) => (
+                          <option key={entry.id} value={entry.id}>{entry.name} ({entry.unit})</option>
+                        ))}
+                      </select>
+                      <Input
+                        aria-label={`Quantidade do ingrediente ${index + 1}`}
+                        type="number"
+                        min="0.001"
+                        step="0.001"
+                        className="w-24"
+                        value={ingredient.quantity}
+                        onChange={(event) => setIngredients((current) => current.map((entry, entryIndex) => entryIndex === index
+                          ? { ...entry, quantity: Number(event.target.value) }
+                          : entry))}
+                      />
+                      <span className="w-10 text-xs text-muted-foreground">{product?.unit ?? 'un.'}</span>
+                      <Button type="button" variant="ghost" size="icon" aria-label={`Remover ingrediente ${index + 1}`} onClick={() => setIngredients((current) => current.filter((_, entryIndex) => entryIndex !== index))}>
+                        <X className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
               <div className="space-y-1 text-sm font-medium">
                 Foto do produto
                 <div className="flex gap-2">

@@ -1,6 +1,6 @@
-export function getCorsHeaders(origin: string | null, configuredOrigins: string | undefined): Record<string, string> {
-  const allowedOrigins = (configuredOrigins ?? 'http://localhost:8080')
-    .split(',')
+export function getCorsHeaders(origin: string | null, configuredOrigins: string | undefined, extraOrigins?: string): Record<string, string> {
+  const allowedOrigins = [configuredOrigins ?? 'http://localhost:8080', extraOrigins ?? '']
+    .flatMap((value) => value.split(','))
     .map((value) => value.trim())
     .filter(Boolean);
   const headers: Record<string, string> = {

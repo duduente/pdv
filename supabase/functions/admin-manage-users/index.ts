@@ -2,7 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { getCorsHeaders } from './cors.ts';
 
 Deno.serve(async (request) => {
-  const corsHeaders = getCorsHeaders(request.headers.get('Origin'), Deno.env.get('APP_ORIGIN'));
+  const corsHeaders = getCorsHeaders(request.headers.get('Origin'), Deno.env.get('APP_ORIGIN'), Deno.env.get('APP_EXTRA_ORIGINS'));
   const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
