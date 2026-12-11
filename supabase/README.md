@@ -20,6 +20,14 @@ where id = (select id from auth.users where email = 'admin@example.com');
 
 The `admin` / `123` account is only available in local Vite development as a demo. It is not created in Supabase and is disabled in production builds.
 
+## Public storefront routes
+
+Apply `migrations/20261210000000_public_storefront_routes.sql` **before** deploying the frontend that uses `/agendar/:slug` and `/cardapio/:slug`. It adds four `security definer` functions that anonymous visitors may execute: `get_public_booking`, `get_public_menu`, `create_public_appointment` and `create_public_order`. No table policy is opened to `anon`; internal helpers (`public_storefront_*`) are revoked from `anon` and `authenticated`.
+
+The functions refuse unknown slugs (`not_found`), inactive stores (`inactive`) and stores without the required modules (`module_disabled`). Writes recompute prices and the delivery fee on the server, check that the time slot is free under the same advisory lock used by `commit_employee_records`, and append to the tenant record, so a panel holding an older snapshot gets the usual conflict error and reloads instead of overwriting the new record.
+
+Run `tests/public_storefront_routes.sql` in the SQL Editor of a non-production project to validate the installation; it creates its own test stores and rolls everything back.
+
 ## User management function
 
 Deploy `supabase/functions/admin-manage-users/` as an Edge Function. Configure its `APP_ORIGIN` secret to the exact deployed frontend origin, or a comma-separated list of exact origins (for example `https://app.example.com,http://localhost:5173`). Additional origins can be configured in `APP_EXTRA_ORIGINS` without replacing `APP_ORIGIN`. Include the scheme and port where applicable, without paths or trailing slashes. The function returns only the matching origin in CORS responses; an unlisted origin is not allowed. Redeploy the function after changing its code, and verify CORS from each frontend origin. Supabase provides the project URL and keys to deployed functions; the `service_role` key must remain server-side. The function validates the caller's access token and either a Super Admin role or store-scoped user-management permission before using its admin client.

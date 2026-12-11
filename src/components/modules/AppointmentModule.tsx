@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   CalendarClock, Plus, Clock, DollarSign, Scissors, Users,
-  Copy, Check, ExternalLink, Trash2, Calendar as CalIcon, Pencil,
+  ExternalLink, Trash2, Calendar as CalIcon, Pencil,
 } from 'lucide-react';
 import { useApp } from '@/store';
+import { openPublicPage } from '@/lib/publicLinks';
+import { CopyPublicLinkButton } from '@/components/public/CopyPublicLinkButton';
 import { useAuth } from '@/auth/AuthContext';
 import { services as initialServices, professionals as initialPros, appointments as initialAppts, workingHours as initialHours, formatCurrency } from '@/mockData';
 import type { Service, Professional, Appointment, AppointmentStatus, CashRegisterData, WorkingHours } from '@/types';
@@ -26,7 +28,7 @@ import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 export function AppointmentModule() {
-  const { selectedEstablishment, viewPublicPage } = useApp();
+  const { selectedEstablishment } = useApp();
 
   if (!selectedEstablishment) return null;
 
@@ -41,8 +43,8 @@ export function AppointmentModule() {
           <p className="text-muted-foreground">Acompanhe e gerencie os agendamentos. Serviços e horários ficam em Configurações da loja.</p>
         </div>
         <div className="flex items-center gap-2">
-          <CopyLinkButton slug={selectedEstablishment.slug} type="agendar" />
-          <Button size="sm" onClick={() => viewPublicPage(selectedEstablishment.slug, 'booking')}>
+          <CopyPublicLinkButton slug={selectedEstablishment.slug} type="agendar" />
+          <Button size="sm" onClick={() => openPublicPage('agendar', selectedEstablishment.slug)}>
             <ExternalLink className="h-4 w-4 mr-1" />
             Ver página pública
           </Button>
@@ -161,26 +163,6 @@ export function ProfessionalRevenueTab() {
         {!rows.length && <p className="py-8 text-center text-sm text-muted-foreground">Nenhum atendimento pago neste período.</p>}
       </Card>
     </div>
-  );
-}
-
-function CopyLinkButton({ slug, type }: { slug: string; type: 'agendar' | 'cardapio' }) {
-  const [copied, setCopied] = useState(false);
-  const link = `${type}/${slug}`;
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={() => {
-        navigator.clipboard?.writeText(link);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-        toast.success('Link copiado!');
-      }}
-    >
-      {copied ? <Check className="h-4 w-4 text-emerald-600 mr-1" /> : <Copy className="h-4 w-4 mr-1" />}
-      {link}
-    </Button>
   );
 }
 

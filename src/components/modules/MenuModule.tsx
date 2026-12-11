@@ -1,9 +1,11 @@
 import { useRef, useState } from 'react';
 import {
-  UtensilsCrossed, Plus, Trash2, Copy, Check, ExternalLink,
+  UtensilsCrossed, Plus, Trash2, ExternalLink,
   MessageCircle, Image as ImageIcon, DollarSign, Pencil, ChevronUp, ChevronDown, X, Upload,
 } from 'lucide-react';
 import { useApp } from '@/store';
+import { openPublicPage } from '@/lib/publicLinks';
+import { CopyPublicLinkButton } from '@/components/public/CopyPublicLinkButton';
 import { useAuth } from '@/auth/AuthContext';
 import { menuItems as initialItems, menuCategories as initialCats, products as initialProducts, formatCurrency } from '@/mockData';
 import type { MenuItem, MenuCategory, MenuIngredient, Product } from '@/types';
@@ -20,7 +22,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { toast } from 'sonner';
 
 export function MenuModule() {
-  const { selectedEstablishment, viewPublicPage } = useApp();
+  const { selectedEstablishment } = useApp();
   const [tab, setTab] = useState('items');
 
   if (!selectedEstablishment) return null;
@@ -36,8 +38,8 @@ export function MenuModule() {
           <p className="text-muted-foreground">Cadastre itens e receba pedidos via WhatsApp</p>
         </div>
         <div className="flex items-center gap-2">
-          <CopyLinkButton slug={selectedEstablishment.slug} />
-          <Button size="sm" onClick={() => viewPublicPage(selectedEstablishment.slug, 'menu')}>
+          <CopyPublicLinkButton slug={selectedEstablishment.slug} type="cardapio" />
+          <Button size="sm" onClick={() => openPublicPage('cardapio', selectedEstablishment.slug)}>
             <ExternalLink className="h-4 w-4 mr-1" />
             Ver cardápio público
           </Button>
@@ -62,26 +64,6 @@ export function MenuModule() {
         </TabsContent>
       </Tabs>
     </div>
-  );
-}
-
-function CopyLinkButton({ slug }: { slug: string }) {
-  const [copied, setCopied] = useState(false);
-  const link = `cardapio/${slug}`;
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={() => {
-        navigator.clipboard?.writeText(link);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-        toast.success('Link copiado!');
-      }}
-    >
-      {copied ? <Check className="h-4 w-4 text-emerald-600 mr-1" /> : <Copy className="h-4 w-4 mr-1" />}
-      {link}
-    </Button>
   );
 }
 

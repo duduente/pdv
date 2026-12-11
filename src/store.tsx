@@ -10,7 +10,7 @@ import { supabase } from './lib/supabase';
 import { reconcileLocalEmployees } from './lib/localEmployeeIntegration';
 import { toast } from 'sonner';
 
-export type Screen = 'admin' | 'merchant' | 'public-booking' | 'public-menu';
+export type Screen = 'admin' | 'merchant';
 
 interface AppState {
   establishments: Establishment[];
@@ -22,8 +22,6 @@ interface AppState {
   deleteEstablishment: (id: string) => Promise<void>;
   updateEstablishment: (id: string, updates: Partial<Establishment>) => Promise<void>;
   toggleModule: (id: string, module: ModuleKey) => Promise<void>;
-  viewPublicPage: (slug: string, type: 'booking' | 'menu') => void;
-  goBack: () => void;
 }
 
 const AppContext = createContext<AppState | null>(null);
@@ -227,20 +225,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [remoteEstablishments, setLocalEstablishments, user, usesRemoteAuth]);
 
-  const viewPublicPage = useCallback((slug: string, type: 'booking' | 'menu') => {
-    setSelectedSlug(slug);
-    setScreen(type === 'booking' ? 'public-booking' : 'public-menu');
-  }, []);
-
-  const goBack = useCallback(() => {
-    if (currentProfile === 'super-admin') {
-      setScreen('admin');
-    } else {
-      setScreen('merchant');
-    }
-    setSelectedSlug(currentProfile === 'super-admin' ? null : currentProfile);
-  }, [currentProfile]);
-
   return (
     <AppContext.Provider
       value={{
@@ -253,8 +237,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         deleteEstablishment,
         updateEstablishment,
         toggleModule,
-        viewPublicPage,
-        goBack,
       }}
     >
       {children}

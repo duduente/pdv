@@ -1,15 +1,12 @@
 import { useRef, useState } from 'react';
 import {
-  ArrowLeft, Plus, Minus, ShoppingBag, X, MessageCircle, ExternalLink, Copy,
+  Plus, Minus, ShoppingBag, X, MessageCircle, ExternalLink, Copy,
   Trash2, UtensilsCrossed, Check,
 } from 'lucide-react';
-import { useApp } from '@/store';
-import { menuItems as initialItems, menuCategories as initialCategories, formatCurrency } from '@/mockData';
-import type { CartItem, DeliverySettings, MenuCategory, MenuItem, MenuOrder, PaymentMethod, PaymentSplit } from '@/types';
-import { syncPersistentState, usePersistentState } from '@/hooks/usePersistentState';
-import { commitEmployeeRecords } from '@/lib/atomicEmployeeRecords';
-import { supabase } from '@/lib/supabase';
-import { useAuth } from '@/auth/AuthContext';
+import { formatCurrency } from '@/mockData';
+import type { CartItem, Establishment, PaymentMethod, PaymentSplit } from '@/types';
+import { createPublicOrder, PublicStoreError, type PublicMenuData } from '@/lib/publicStore';
+import { buildTrackingUrl, copyText } from '@/lib/publicLinks';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -21,16 +18,13 @@ import { PublicStorefrontHero, PublicStorefrontSections } from '@/components/Pub
 import { useLanguage } from '@/i18n';
 import { LanguageSelector } from '@/components/LanguageSelector';
 
-export function PublicMenuPage() {
-  const { selectedEstablishment, goBack } = useApp();
-  const { user } = useAuth();
+export function PublicMenuPage({ slug, data, onDataChanged }: {
+  slug: string;
+  data: PublicMenuData;
+  onDataChanged: () => void;
+}) {
   const { t } = useLanguage();
-  const establishmentId = selectedEstablishment?.id ?? 'default';
-  const isBurgerHouse = selectedEstablishment?.slug === 'burger-house';
-  const [menuItems] = usePersistentState<MenuItem[]>(`menu-items:${establishmentId}`, isBurgerHouse ? initialItems : []);
-  const [menuCategories] = usePersistentState<MenuCategory[]>(`menu-categories:${establishmentId}`, isBurgerHouse ? initialCategories : []);
-  const [orders, setOrders, ordersLoaded, ordersSnapshot] = usePersistentState<MenuOrder[]>(`menu-orders:${establishmentId}`, []);
-  const [deliverySettings] = usePersistentState<DeliverySettings>(`delivery-settings:${establishmentId}`, { deliveryFee: 0 });
+  const { menuItems, menuCategories, deliverySettings } = data;
   const [activeCat, setActiveCat] = useState('all');
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
@@ -54,8 +48,8 @@ export function PublicMenuPage() {
     outro: t('Outro'),
   };
 
-  if (!selectedEstablishment) return null;
-  const est = selectedEstablishment;
+  // The storefront components only read the public fields (name, theme, whatsapp).
+  const est = data.establishment as Establishment;
   const accent = est.theme.accentColor;
 
   const filtered = activeCat === 'all'
@@ -112,63 +106,53 @@ export function PublicMenuPage() {
   };
 
   const startOrder = () => {
-    if (!customerName.trim() || !address.trim() || !phone.trim() || !document.trim()) {
-      toast.error('Preencha nome, endereço, telefone e CPF/CNPJ para continuar');
+    if (customerName.trim().length < 2 || address.trim().length < 5 || digitsOnly(phone).length < 8 || !document.trim()) {
+      toast.error(t('Preencha nome, endereço, telefone e CPF/CNPJ para continuar'));
+      return;
+    }
+    if (![11, 14].includes(digitsOnly(document).length)) {
+      toast.error(t('Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido.'));
       return;
     }
     setPaymentDialogOpen(true);
   };
 
   const sendOrder = async (splits: PaymentSplit[]) => {
-    if (!ordersLoaded) {
-      toast.error(t('Aguarde o carregamento dos pedidos.'));
-      return false;
-    }
-    const trackingToken = globalThis.crypto?.randomUUID?.();
-    if (!trackingToken) {
-      toast.error(t('Não foi possível gerar um link seguro para acompanhar o pedido. Atualize o navegador e tente novamente.'));
-      return false;
-    }
-    const orderTrackingLink = `${window.location.origin}/?acompanhar=${trackingToken}`;
-    const items = cart.map((i) => `*${i.quantity}x* ${i.name} — ${formatCurrency(i.price * i.quantity)}`).join('\n');
-    const paymentDescription = splits.map((split) => `${paymentLabels[split.method]}: ${formatCurrency(split.amount)}`).join(' + ');
-    const msg = `*${t('NOVO PEDIDO')} - ${est.name}*\n\n*${t('Modalidade: ENTREGA')}*\n\n${items}\n\n${t('Entrega')}: ${formatCurrency(deliverySettings.deliveryFee)}\n*${t('Total')}: ${formatCurrency(totalWithDelivery)}*\n\n${t('Cliente')}: ${customerName.trim()}\n${t('Telefone')}: ${phone.trim()}\n${t('CEP')}: ${formatPostalCode(postalCode)}\n${t('Endereço')}: ${address.trim()}\n${t('Pagamento informado')}: ${paymentDescription}\n\n${t('Acompanhe o status do pedido')}: ${orderTrackingLink}`;
+    // Opened before the request so the browser does not block it as a pop-up.
     const whatsappWindow = window.open('', '_blank');
-    const order: MenuOrder = {
-      id: globalThis.crypto?.randomUUID?.() ?? `order-${Date.now()}`,
-      establishmentId: est.id,
-      createdAt: new Date().toISOString(),
-      items: cart.map((item) => ({ productId: item.id, name: item.name, price: item.price, quantity: item.quantity })),
-      total: Math.round(cartTotal * 100) / 100,
-      status: 'pending',
-      channel: 'website',
-      orderType: 'delivery',
-      trackingToken,
-      customerName: customerName.trim(),
-      address: address.trim(),
-      postalCode: digitsOnly(postalCode),
-      phone: phone.trim(),
-      document: digitsOnly(document),
-      deliveryFee: Math.round(deliverySettings.deliveryFee * 100) / 100,
-      paymentMethod: splits[0].method,
-      paymentSplits: splits,
-      deliveryStatus: 'production',
-    };
-    const updatedOrders = [...orders, order];
-    if (supabase && user && !user.isDemo) {
-      try {
-        await commitEmployeeRecords(establishmentId, [{
-          snapshot: { ...ordersSnapshot, value: orders }, value: updatedOrders, write: true,
-        }]);
-        syncPersistentState(`menu-orders:${establishmentId}`, updatedOrders);
-      } catch (error) {
-        whatsappWindow?.close();
-        toast.error(error instanceof Error ? t(error.message) : t('Não foi possível registrar o pedido.'));
-        return false;
-      }
-    } else {
-      setOrders(updatedOrders);
+    let result;
+    try {
+      result = await createPublicOrder(slug, {
+        items: cart.map((item) => ({ productId: item.id, quantity: item.quantity })),
+        customerName: customerName.trim(),
+        address: address.trim(),
+        postalCode: digitsOnly(postalCode),
+        phone: phone.trim(),
+        document: digitsOnly(document),
+        paymentSplits: splits,
+      });
+    } catch (error) {
+      whatsappWindow?.close();
+      toast.error(error instanceof PublicStoreError ? t(error.message) : t('Não foi possível registrar o pedido.'));
+      return false;
     }
+    if (result.status !== 'ok') {
+      whatsappWindow?.close();
+      if (result.status === 'total_mismatch') {
+        toast.error(t('Os preços do cardápio foram atualizados. Confira o total e informe o pagamento novamente.'));
+      } else if (result.status === 'invalid_input') {
+        toast.error(t('Confira os dados informados e tente novamente.'));
+      } else {
+        toast.error(t('Esta loja não está aceitando pedidos online no momento.'));
+      }
+      onDataChanged();
+      return false;
+    }
+    const { order } = result;
+    const orderTrackingLink = buildTrackingUrl(order.trackingToken);
+    const items = order.items.map((i) => `*${i.quantity}x* ${i.name} — ${formatCurrency(i.price * i.quantity)}`).join('\n');
+    const paymentDescription = order.paymentSplits.map((split) => `${paymentLabels[split.method]}: ${formatCurrency(split.amount)}`).join(' + ');
+    const msg = `*${t('NOVO PEDIDO')} - ${est.name}*\n\n*${t('Modalidade: ENTREGA')}*\n\n${items}\n\n${t('Entrega')}: ${formatCurrency(order.deliveryFee)}\n*${t('Total')}: ${formatCurrency(order.total)}*\n\n${t('Cliente')}: ${customerName.trim()}\n${t('Telefone')}: ${phone.trim()}\n${t('CEP')}: ${formatPostalCode(postalCode)}\n${t('Endereço')}: ${address.trim()}\n${t('Pagamento informado')}: ${paymentDescription}\n\n${t('Acompanhe o status do pedido')}: ${orderTrackingLink}`;
     if (whatsappWindow) whatsappWindow.location.href = `https://wa.me/${est.whatsapp}?text=${encodeURIComponent(msg)}`;
     else toast.error(t('O navegador bloqueou a abertura do WhatsApp. O pedido foi salvo e você poderá copiar o link de acompanhamento.'));
     setPaymentMethod(splits[0].method);
@@ -192,9 +176,6 @@ export function PublicMenuPage() {
       {/* Header */}
       <div className="sticky top-0 z-20 shadow-sm" style={{ backgroundColor: accent }}>
         <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3 text-white sm:px-6 lg:px-8">
-          <Button variant="ghost" size="icon" className="text-white hover:bg-white/20" onClick={goBack}>
-            <ArrowLeft className="h-5 w-5" />
-          </Button>
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white/20 text-lg font-bold text-white">
               {est.theme.logo ? <img src={est.theme.logo} alt={`Logo de ${est.name}`} className="h-full w-full rounded-lg object-cover" /> : est.name.charAt(0)}
@@ -423,11 +404,7 @@ export function PublicMenuPage() {
                     <a href={trackingLink} target="_blank" rel="noreferrer"><ExternalLink className="mr-1 h-3.5 w-3.5" />{t('Acompanhar pedido')}</a>
                   </Button>
                   <Button size="sm" variant="outline" onClick={() => {
-                    if (!navigator.clipboard) {
-                      toast.error(t('A cópia do link não está disponível neste navegador.'));
-                      return;
-                    }
-                    void navigator.clipboard.writeText(trackingLink)
+                    void copyText(trackingLink)
                       .then(() => toast.success(t('Link de acompanhamento copiado')))
                       .catch(() => toast.error(t('Não foi possível copiar o link')));
                   }}><Copy className="mr-1 h-3.5 w-3.5" />{t('Copiar link')}</Button>

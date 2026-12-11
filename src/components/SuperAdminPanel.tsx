@@ -6,6 +6,7 @@ import {
   WalletCards, Store, Headphones,
 } from 'lucide-react';
 import { useApp } from '@/store';
+import { buildPublicUrl, copyText, openPublicPage, type PublicPageType } from '@/lib/publicLinks';
 import { MODULE_LABELS, formatCurrency } from '@/mockData';
 import type { Establishment, ModuleKey } from '@/types';
 import { Card } from '@/components/ui/card';
@@ -41,7 +42,7 @@ const MODULE_META: Record<ModuleKey, { label: string; icon: typeof CalendarClock
 };
 
 export function SuperAdminPanel() {
-  const { establishments, updateEstablishment, createEstablishment, deleteEstablishment, viewPublicPage } = useApp();
+  const { establishments, updateEstablishment, createEstablishment, deleteEstablishment } = useApp();
   const [search, setSearch] = useState('');
   const [editTarget, setEditTarget] = useState<Establishment | null>(null);
   const [monthlyRevenueTarget, setMonthlyRevenueTarget] = useState<Establishment | null>(null);
@@ -72,10 +73,10 @@ export function SuperAdminPanel() {
 
   const activeModules = Object.entries(moduleCounts).sort(([, a], [, b]) => b - a)[0];
 
-  const copyLink = (slug: string, type: 'agendar' | 'cardapio') => {
-    const link = `${type}/${slug}`;
-    navigator.clipboard?.writeText(link);
-    toast.success('Link copiado para a área de transferência!');
+  const copyLink = (slug: string, type: PublicPageType) => {
+    copyText(buildPublicUrl(type, slug))
+      .then(() => toast.success('Link copiado para a área de transferência!'))
+      .catch(() => toast.error('Não foi possível copiar o link. Copie o endereço manualmente.'));
   };
 
   const removeEstablishment = async (establishment: Establishment) => {
@@ -293,7 +294,7 @@ export function SuperAdminPanel() {
                                   variant="ghost"
                                   size="icon"
                                   className="h-7 w-7"
-                                  onClick={() => viewPublicPage(est.slug, 'booking')}
+                                  onClick={() => openPublicPage('agendar', est.slug)}
                                 >
                                   <ExternalLink className="h-3.5 w-3.5" />
                                 </Button>
@@ -302,7 +303,7 @@ export function SuperAdminPanel() {
                             </Tooltip>
                           </TooltipProvider>
                         )}
-                        {est.modules.cardapio && (
+                        {est.modules.cardapio && (est.modules.delivery ?? est.modules.cardapio) && (
                           <TooltipProvider>
                             <Tooltip>
                               <TooltipTrigger asChild>
@@ -310,7 +311,7 @@ export function SuperAdminPanel() {
                                   variant="ghost"
                                   size="icon"
                                   className="h-7 w-7"
-                                  onClick={() => viewPublicPage(est.slug, 'menu')}
+                                  onClick={() => openPublicPage('cardapio', est.slug)}
                                 >
                                   <UtensilsCrossed className="h-3.5 w-3.5" />
                                 </Button>
@@ -343,7 +344,7 @@ export function SuperAdminPanel() {
                               Copiar link de agendamento
                             </DropdownMenuItem>
                           )}
-                          {est.modules.cardapio && (
+                          {est.modules.cardapio && (est.modules.delivery ?? est.modules.cardapio) && (
                             <DropdownMenuItem onClick={() => copyLink(est.slug, 'cardapio')}>
                               <Copy className="mr-2 h-4 w-4" />
                               Copiar link do cardápio

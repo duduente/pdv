@@ -27,3 +27,11 @@ describe('interface translations', () => {
     }
   });
 });
+
+describe('public route translations', () => {
+  it('translates the public status pages', () => {
+    expect(translateText('Loja não encontrada', 'en')).toBe('Store not found');
+    expect(translateText('Loja indisponível no momento', 'es')).toBe('Tienda no disponible en este momento');
+    expect(translateText('Tentar novamente', 'en')).toBe('Try again');
+  });
+});

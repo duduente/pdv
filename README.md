@@ -24,6 +24,25 @@ O cardápio digital e o agendamento online usam layouts responsivos: no computad
 
 Em **Configurações da loja → Loja**, é possível escolher ou remover o logo e salvar as alterações. A remoção retira a foto da loja, mas não exclui o arquivo enviado ao armazenamento. Em **Configurações da loja → Página pública**, quem tem permissão de configurações pode escolher o modelo padrão ou personalizado, enviar uma foto de capa e editar a frase de apresentação. Também pode ativar seções opcionais de sobre a empresa, redes sociais, localização e informações úteis, além de criar seções próprias. A mesma aparência e as mesmas seções são exibidas no cardápio/delivery e no agendamento; lojas sem configuração continuam usando o modelo padrão.
 
+### Rotas e links públicos
+
+Cada loja tem endereços próprios que abrem sem login:
+
+| Rota | Página | Exige |
+|---|---|---|
+| `/agendar/:slug` | Agendamento online | loja ativa e módulo **Agendamento** |
+| `/cardapio/:slug` | Cardápio e pedido para entrega | loja ativa e módulos **Cardápio** e **Delivery** |
+| `/acompanhar/:token` | Acompanhamento do pedido | link recebido ao fazer o pedido |
+| `/` | Painel da loja e Super Admin | login |
+
+Links antigos no formato `/?acompanhar=<token>` redirecionam para `/acompanhar/<token>`. Qualquer outro endereço mostra "Página não encontrada". Loja inexistente, inativa ou sem o módulo contratado mostra uma tela explicando o motivo.
+
+Os botões **Copiar link** do painel (Links Públicos, Agendamentos, Cardápio Digital e Super Admin) copiam a URL completa, por exemplo `https://seu-dominio/cardapio/burger-house`. Em produção, defina `VITE_PUBLIC_APP_URL` com o domínio principal para que os links copiados usem sempre esse endereço; sem a variável, eles usam o endereço aberto no navegador (útil nos previews da Vercel). **Pré-visualizar** abre a página pública em uma nova aba.
+
+As páginas públicas leem e gravam dados somente pelas funções do banco `get_public_booking`, `get_public_menu`, `create_public_appointment` e `create_public_order` (migration `supabase/migrations/20261210000000_public_storefront_routes.sql`). Elas devolvem apenas dados públicos da loja: nunca nomes ou telefones de outros clientes, custos ou receitas. Preços e taxa de entrega são sempre calculados no servidor. Sem Supabase configurado (modo demonstração local), as páginas usam os dados salvos no navegador.
+
+A hospedagem na Vercel usa `vercel.json` para entregar o `index.html` em qualquer caminho, o que permite abrir os links diretamente e atualizar a página com F5.
+
 ## Reservas de mesa
 
 Em **Comandas → Reservas de mesa**, registre horário, cliente, telefone, quantidade de pessoas e, opcionalmente, mesa e observações. A equipe pode marcar a chegada ou cancelar a reserva. Reservas são armazenadas separadamente das comandas; a atribuição de mesa é informativa e não representa controle automático de ocupação.

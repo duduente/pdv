@@ -1,15 +1,13 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, Check, Calendar, Clock, Scissors, User,
+  Check, Calendar, Clock, Scissors, User,
   MessageCircle, ChevronRight, ChevronLeft, Phone,
 } from 'lucide-react';
-import { useApp } from '@/store';
-import { appointments as initialAppointments, professionals as initialProfessionals, services as initialServices, workingHours as initialHours, formatCurrency } from '@/mockData';
-import type { Appointment, Professional, Service, WorkingHours } from '@/types';
-import { syncPersistentState, usePersistentState } from '@/hooks/usePersistentState';
-import { commitEmployeeRecords } from '@/lib/atomicEmployeeRecords';
-import { supabase } from '@/lib/supabase';
-import { useAuth } from '@/auth/AuthContext';
+import { formatCurrency } from '@/mockData';
+import type { Establishment, Service } from '@/types';
+import {
+  bookingDates, bookingSlots, createPublicAppointment, isSlotTaken, PublicStoreError, type PublicBookingData,
+} from '@/lib/publicStore';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -22,46 +20,16 @@ import { LanguageSelector } from '@/components/LanguageSelector';
 
 const STEPS = ['Serviço', 'Horário', 'Dados', 'Confirmação'] as const;
 
-function createTimeSlots(start: string, end: string, interval: number) {
-  const toMinutes = (time: string) => {
-    const [hours, minutes] = time.split(':').map(Number);
-    return hours * 60 + minutes;
-  };
-  const startMinutes = toMinutes(start);
-  const endMinutes = toMinutes(end);
-  const slots: string[] = [];
-
-  if (!Number.isFinite(startMinutes) || !Number.isFinite(endMinutes) || interval <= 0) {
-    return slots;
-  }
-
-  for (let minutes = startMinutes; minutes < endMinutes; minutes += interval) {
-    slots.push(`${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`);
-  }
-
-  return slots;
-}
-
-export function PublicBookingPage() {
-  const { selectedEstablishment, goBack } = useApp();
-  const { user } = useAuth();
+export function PublicBookingPage({ slug, data, onDataChanged }: {
+  slug: string;
+  data: PublicBookingData;
+  onDataChanged: () => void;
+}) {
   const { t, language } = useLanguage();
-  const establishmentId = selectedEstablishment?.id ?? 'default';
-  const isBarbershop = selectedEstablishment?.slug === 'barbearia-estilo';
-  const [services] = usePersistentState<Service[]>(`services:${establishmentId}`, isBarbershop ? initialServices : []);
-  const [professionals] = usePersistentState<Professional[]>(`professionals:${establishmentId}`, isBarbershop ? initialProfessionals : [], { readOnly: true });
-  const [appointments, setAppointments, appointmentsLoaded, appointmentsSnapshot] = usePersistentState<Appointment[]>(`appointments:${establishmentId}`, isBarbershop ? initialAppointments : []);
-  const [hours] = usePersistentState<WorkingHours[]>(
-    `working-hours:${establishmentId}`,
-    initialHours,
-  );
-  const [defaultDuration] = usePersistentState(
-    `appointment-duration:${establishmentId}`,
-    30,
-  );
+  const { services, professionals, workingHours: hours, slotIntervalMinutes, slotMode, busySlots } = data;
   const [step, setStep] = useState(0);
   const [selectedService, setSelectedService] = useState<Service | null>(null);
-  const [selectedPro, setSelectedPro] = useState<string>('');
+  const [selectedProId, setSelectedProId] = useState<string>('');
   const [selectedDate, setSelectedDate] = useState<string>('');
   const [selectedTime, setSelectedTime] = useState<string>('');
   const [clientName, setClientName] = useState('');
@@ -70,90 +38,74 @@ export function PublicBookingPage() {
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
 
-  if (!selectedEstablishment) return null;
-  const est = selectedEstablishment;
+  // The storefront components only read the public fields (name, theme, whatsapp).
+  const est = data.establishment as Establishment;
   const accent = est.theme.accentColor;
+  const selectedPro = professionals.find((professional) => professional.id === selectedProId)?.name ?? '';
+  const serviceDuration = selectedService && Number.isInteger(selectedService.duration)
+    && selectedService.duration > 0 && selectedService.duration <= 1440 ? selectedService.duration : undefined;
 
-  const generateDates = () => {
-    const dates: { label: string; value: string; dayName: string }[] = [];
-    const baseDate = new Date();
-    baseDate.setHours(0, 0, 0, 0);
-    for (let i = 0; i < 14; i++) {
-      const d = new Date(baseDate);
-      d.setDate(d.getDate() + i);
-      const dayNames = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
-      const dayName = dayNames[d.getDay()];
-      const wh = hours.find((w) => w.day === dayName);
-      if (wh?.enabled) {
-        dates.push({
-          label: `${d.getDate().toString().padStart(2, '0')}/${(d.getMonth() + 1).toString().padStart(2, '0')}`,
-          value: `${d.getFullYear()}-${(d.getMonth() + 1).toString().padStart(2, '0')}-${d.getDate().toString().padStart(2, '0')}`,
-          dayName,
-        });
-      }
-    }
-    return dates;
-  };
-  const dates = generateDates();
+  const dates = useMemo(() => bookingDates(hours), [hours]);
   const selectedDayName = dates.find((date) => date.value === selectedDate)?.dayName;
   const selectedDayHours = hours.find((day) => day.day === selectedDayName);
+  const slots = selectedDate ? bookingSlots(selectedDayHours, selectedDate, slotIntervalMinutes) : [];
+  const slotTaken = (slot: string) => isSlotTaken(busySlots, slotMode, selectedDate, slot, selectedPro, serviceDuration);
 
   const canProceed = () => {
     if (step === 0) return selectedService !== null;
-    if (step === 1) return selectedDate !== '' && selectedTime !== '';
-    if (step === 2) return clientName.trim() !== '' && clientWhatsapp.trim() !== '';
+    if (step === 1) return selectedDate !== '' && selectedTime !== '' && !slotTaken(selectedTime);
+    if (step === 2) return clientName.trim().length >= 2 && clientWhatsapp.replace(/\D/g, '').length >= 8;
     return true;
   };
 
   const handleConfirm = async () => {
-    if (savingRef.current) return;
-    if (!appointmentsLoaded) {
-      toast.error(t('Aguarde o carregamento dos agendamentos.'));
-      return;
-    }
-    if (!selectedService || appointments.some((appointment) => appointment.date === selectedDate && appointment.time === selectedTime)) {
-      toast.error(t('Este horário acabou de ser reservado. Escolha outro horário.'));
-      setSelectedTime('');
-      return;
-    }
-    const appointment: Appointment = {
-      id: globalThis.crypto?.randomUUID?.() ?? `appointment-${Date.now()}`,
-      clientName,
-      service: selectedService.name,
-      durationMinutes: Number.isInteger(selectedService.duration) && selectedService.duration > 0 && selectedService.duration <= 1440
-        ? selectedService.duration : undefined,
-      professional: selectedPro || 'Qualquer profissional',
-      date: selectedDate,
-      time: selectedTime,
-      whatsapp: clientWhatsapp,
-      status: 'confirmed',
-      paymentStatus: 'unpaid',
-    };
-    const updatedAppointments = [...appointments, appointment];
+    if (savingRef.current || !selectedService) return;
     savingRef.current = true;
     setSaving(true);
     try {
-      if (supabase && user && !user.isDemo) {
-        await commitEmployeeRecords(establishmentId, [{
-          snapshot: { ...appointmentsSnapshot, value: appointments }, value: updatedAppointments, write: true,
-        }]);
-        syncPersistentState(`appointments:${establishmentId}`, updatedAppointments);
+      const result = await createPublicAppointment(slug, {
+        serviceId: selectedService.id,
+        professionalId: selectedProId || undefined,
+        date: selectedDate,
+        time: selectedTime,
+        clientName: clientName.trim(),
+        whatsapp: clientWhatsapp.trim(),
+      });
+      if (result.status === 'ok') {
+        setConfirmed(true);
+        toast.success(t('Agendamento confirmado!'));
+        onDataChanged();
+      } else if (result.status === 'slot_unavailable') {
+        toast.error(t('Este horário acabou de ser reservado. Escolha outro horário.'));
+        setSelectedTime('');
+        setStep(1);
+        onDataChanged();
+      } else if (result.status === 'invalid_input') {
+        toast.error(t('Confira os dados informados e tente novamente.'));
       } else {
-        setAppointments(updatedAppointments);
+        toast.error(t('Esta loja não está aceitando agendamentos online no momento.'));
+        onDataChanged();
       }
-      setConfirmed(true);
-      toast.success(t('Agendamento confirmado!'));
     } catch (error) {
-      toast.error(t('Não foi possível confirmar o agendamento.') + ` ${error instanceof Error ? t(error.message) : t('Tente novamente.')}`);
+      toast.error(t('Não foi possível confirmar o agendamento.') + ` ${error instanceof PublicStoreError ? t(error.message) : t('Tente novamente.')}`);
     } finally {
       savingRef.current = false;
       setSaving(false);
     }
   };
 
+  const startOver = () => {
+    setConfirmed(false);
+    setStep(0);
+    setSelectedService(null);
+    setSelectedProId('');
+    setSelectedDate('');
+    setSelectedTime('');
+  };
+
   const sendWhatsApp = () => {
     const msg = `${t('Olá')} ${est.name}! ${t('Confirme meu agendamento')}:\n\n*${t('Serviço')}:* ${selectedService?.name}\n*${t('Profissional')}:* ${selectedPro || t('Qualquer')}\n*${t('Data')}:* ${dates.find((d) => d.value === selectedDate)?.label}\n*${t('Horário')}:* ${selectedTime}\n*${t('Nome')}:* ${clientName}\n*WhatsApp:* ${clientWhatsapp}`;
-    window.open(`https://wa.me/${est.whatsapp}?text=${encodeURIComponent(msg)}`, '_blank');
+    window.open(`https://wa.me/${est.whatsapp}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
   };
 
   if (confirmed) {
@@ -182,8 +134,8 @@ export function PublicBookingPage() {
               <MessageCircle className="h-4 w-4 mr-2" />
               {t('Receber aviso no WhatsApp')}
             </Button>
-            <Button variant="outline" className="w-full" onClick={goBack}>
-              {t('Voltar ao painel')}
+            <Button variant="outline" className="w-full" onClick={startOver}>
+              {t('Fazer outro agendamento')}
             </Button>
           </Card>
         </div>
@@ -196,9 +148,6 @@ export function PublicBookingPage() {
       {/* Header */}
       <div className="sticky top-0 z-10 px-4 py-3 shadow-sm" style={{ backgroundColor: accent }}>
         <div className="mx-auto flex max-w-5xl items-center gap-3 text-white sm:px-2">
-          <Button variant="ghost" size="icon" className="text-white hover:bg-white/20" onClick={goBack}>
-            <ArrowLeft className="h-5 w-5" />
-          </Button>
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white/20 text-lg font-bold text-white">
               {est.theme.logo ? <img src={est.theme.logo} alt={`Logo de ${est.name}`} className="h-full w-full rounded-lg object-cover" /> : est.name.charAt(0)}
@@ -290,24 +239,24 @@ export function PublicBookingPage() {
               <Label className="text-xs text-muted-foreground mb-2">{t('Profissional (opcional)')}</Label>
               <div className="flex flex-wrap gap-2 mb-4">
                 <button
-                  onClick={() => setSelectedPro('')}
+                  onClick={() => { setSelectedProId(''); setSelectedTime(''); }}
                   className={cn(
                     'rounded-full px-3 py-1.5 text-sm border transition-colors',
-                    selectedPro === '' ? 'text-white border-transparent' : 'border-border hover:bg-muted'
+                    selectedProId === '' ? 'text-white border-transparent' : 'border-border hover:bg-muted'
                   )}
-                  style={selectedPro === '' ? { backgroundColor: accent } : undefined}
+                  style={selectedProId === '' ? { backgroundColor: accent } : undefined}
                 >
                   {t('Qualquer')}
                 </button>
                 {professionals.map((p) => (
                   <button
                     key={p.id}
-                    onClick={() => setSelectedPro(p.name)}
+                    onClick={() => { setSelectedProId(p.id); setSelectedTime(''); }}
                     className={cn(
                       'rounded-full px-3 py-1.5 text-sm border transition-colors',
-                      selectedPro === p.name ? 'text-white border-transparent' : 'border-border hover:bg-muted'
+                      selectedProId === p.id ? 'text-white border-transparent' : 'border-border hover:bg-muted'
                     )}
-                    style={selectedPro === p.name ? { backgroundColor: accent } : undefined}
+                    style={selectedProId === p.id ? { backgroundColor: accent } : undefined}
                   >
                     {p.name}
                   </button>
@@ -320,7 +269,7 @@ export function PublicBookingPage() {
                 {dates.map((d) => (
                   <button
                     key={d.value}
-                    onClick={() => setSelectedDate(d.value)}
+                    onClick={() => { setSelectedDate(d.value); setSelectedTime(''); }}
                     className={cn(
                       'flex flex-col items-center justify-center min-w-[60px] rounded-lg border-2 p-2 transition-all',
                       selectedDate === d.value ? 'text-white border-transparent' : 'border-border hover:border-muted'
@@ -337,12 +286,10 @@ export function PublicBookingPage() {
             {selectedDate && (
               <div className="animate-fade-in">
                 <Label className="text-xs text-muted-foreground mb-2">{t('Horários disponíveis')}</Label>
+                {!slots.length && <p className="text-sm text-muted-foreground">{t('Nenhum horário disponível neste dia.')}</p>}
                 <div className="grid grid-cols-4 gap-2">
-                  {(selectedDayHours
-                    ? createTimeSlots(selectedDayHours.start, selectedDayHours.end, defaultDuration)
-                    : []
-                  ).map((slot) => {
-                    const taken = appointments.some((appointment) => appointment.date === selectedDate && appointment.time === slot);
+                  {slots.map((slot) => {
+                    const taken = slotTaken(slot);
                     return (
                       <button
                         key={slot}
@@ -457,7 +404,7 @@ export function PublicBookingPage() {
             </Button>
           )}
           {step === 3 && !confirmed && (
-            <Button className="flex-1" disabled={saving || !appointmentsLoaded} onClick={() => void handleConfirm()} style={{ backgroundColor: accent }}>
+            <Button className="flex-1" disabled={saving} onClick={() => void handleConfirm()} style={{ backgroundColor: accent }}>
               <Check className="h-4 w-4 mr-1" />
               {saving ? t('Confirmando...') : t('Confirmar Agendamento')}
             </Button>

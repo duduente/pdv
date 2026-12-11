@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   CalendarClock, UtensilsCrossed, Calculator, Package,
-  Settings, Home, ExternalLink, Copy, Check,
+  Settings, Home, ExternalLink, Check,
   Upload, ClipboardList, Bike, WalletCards, Users, BarChart3, X,
 } from 'lucide-react';
 import { useApp } from '@/store';
+import { buildPublicUrl, openPublicPage } from '@/lib/publicLinks';
+import { CopyPublicLinkButton } from '@/components/public/CopyPublicLinkButton';
 import { useAuth } from '@/auth/AuthContext';
 import { UserMenu } from '@/components/UserMenu';
 import { supabase } from '@/lib/supabase';
@@ -71,7 +73,7 @@ const DASHBOARD_PERIOD_LABELS: Record<DashboardPeriod, string> = {
 };
 
 export function MerchantPanel() {
-  const { selectedEstablishment, viewPublicPage, updateEstablishment } = useApp();
+  const { selectedEstablishment, updateEstablishment } = useApp();
   const { user } = useAuth();
   const { t } = useLanguage();
   const establishmentId = selectedEstablishment?.id ?? 'default';
@@ -87,7 +89,6 @@ export function MerchantPanel() {
     window.addEventListener(PERSISTENT_STATE_ERROR_EVENT, handleError);
     return () => window.removeEventListener(PERSISTENT_STATE_ERROR_EVENT, handleError);
   }, [establishmentId]);
-  const [copiedLink, setCopiedLink] = useState<string | null>(null);
 
   useEffect(() => {
     if (!selectedEstablishment) return;
@@ -132,13 +133,7 @@ export function MerchantPanel() {
   const canViewOwnConsumptions = Boolean(est.modules.employees && user?.role === 'merchant' && !user.isDemo
     && user.establishmentIds.includes(est.id));
   const canViewReports = (est.modules.pdv && canViewCashReports) || (est.modules.agendamento && canAccessModule('agendamento'));
-  const copyPublicLink = (type: 'agendar' | 'cardapio') => {
-    const link = `${type}/${est.slug}`;
-    navigator.clipboard?.writeText(link);
-    setCopiedLink(link);
-    setTimeout(() => setCopiedLink(null), 2000);
-    toast.success(t('Link copiado!'));
-  };
+  const canShareMenu = est.modules.cardapio && est.modules.delivery && canAccessModule('cardapio');
 
   return (
     <div className="flex h-[calc(100vh-3.5rem)] min-h-0 overflow-hidden">
@@ -207,18 +202,18 @@ export function MerchantPanel() {
               variant="ghost"
               size="sm"
               className="w-full justify-start gap-2 text-xs"
-              onClick={() => viewPublicPage(est.slug, 'booking')}
+              onClick={() => openPublicPage('agendar', est.slug)}
             >
               <ExternalLink className="h-3.5 w-3.5" />
               {t('Ver página de agendamento')}
             </Button>
           )}
-          {est.modules.cardapio && canAccessModule('cardapio') && (
+          {canShareMenu && (
             <Button
               variant="ghost"
               size="sm"
               className="w-full justify-start gap-2 text-xs"
-              onClick={() => viewPublicPage(est.slug, 'menu')}
+              onClick={() => openPublicPage('cardapio', est.slug)}
             >
               <ExternalLink className="h-3.5 w-3.5" />
               {t('Ver cardápio digital')}
@@ -322,19 +317,16 @@ export function MerchantPanel() {
                       <p className="mt-0.5 text-sm text-muted-foreground">{t('Permita que seus clientes escolham um serviço e horário.')}</p>
                     </div>
                   </div>
-                  <code className="block break-all rounded-md border bg-white px-3 py-2 text-sm text-slate-700">agendar/{est.slug}</code>
+                  <code className="block break-all rounded-md border bg-white px-3 py-2 text-sm text-slate-700">{buildPublicUrl('agendar', est.slug)}</code>
                   <div className="flex flex-wrap gap-2">
-                    <Button variant="outline" size="sm" onClick={() => copyPublicLink('agendar')}>
-                      {copiedLink === `agendar/${est.slug}` ? <Check className="mr-2 h-4 w-4 text-emerald-600" /> : <Copy className="mr-2 h-4 w-4" />}
-                      {t('Copiar link')}
-                    </Button>
-                    <Button size="sm" onClick={() => viewPublicPage(est.slug, 'booking')}>
+                    <CopyPublicLinkButton type="agendar" slug={est.slug} />
+                    <Button size="sm" onClick={() => openPublicPage('agendar', est.slug)}>
                       <ExternalLink className="mr-2 h-4 w-4" />{t('Pré-visualizar')}
                     </Button>
                   </div>
                 </div>
               )}
-              {est.modules.cardapio && canAccessModule('cardapio') && (
+              {canShareMenu && (
                 <div className="flex min-w-0 flex-col gap-4 rounded-xl border bg-slate-50/70 p-4">
                   <div className="flex items-start gap-3">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700">
@@ -345,13 +337,10 @@ export function MerchantPanel() {
                       <p className="mt-0.5 text-sm text-muted-foreground">{t('Mostre seus produtos e receba pedidos online.')}</p>
                     </div>
                   </div>
-                  <code className="block break-all rounded-md border bg-white px-3 py-2 text-sm text-slate-700">cardapio/{est.slug}</code>
+                  <code className="block break-all rounded-md border bg-white px-3 py-2 text-sm text-slate-700">{buildPublicUrl('cardapio', est.slug)}</code>
                   <div className="flex flex-wrap gap-2">
-                    <Button variant="outline" size="sm" onClick={() => copyPublicLink('cardapio')}>
-                      {copiedLink === `cardapio/${est.slug}` ? <Check className="mr-2 h-4 w-4 text-emerald-600" /> : <Copy className="mr-2 h-4 w-4" />}
-                      {t('Copiar link')}
-                    </Button>
-                    <Button size="sm" onClick={() => viewPublicPage(est.slug, 'menu')}>
+                    <CopyPublicLinkButton type="cardapio" slug={est.slug} />
+                    <Button size="sm" onClick={() => openPublicPage('cardapio', est.slug)}>
                       <ExternalLink className="mr-2 h-4 w-4" />{t('Pré-visualizar')}
                     </Button>
                   </div>
