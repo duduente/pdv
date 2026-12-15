@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase';
 import type { AppPermission, StorePermission } from '@/types';
 import { hasStorePermission } from './permissions';
 import { reconcileLocalEmployees } from '@/lib/localEmployeeIntegration';
+import { STORE_MEMBERSHIP_REVOCATION_MESSAGES, storeMembershipRevocationError } from '@/lib/storeMembershipHierarchy';
 
 export type DemoRole = 'super-admin' | 'merchant';
 
@@ -18,6 +19,27 @@ export interface AppUser {
   establishmentPermissions?: Record<string, StorePermission[]>;
   passwordHash?: string;
   isDemo?: boolean;
+  /** Set by store user listings: whether the current user may revoke this user's access to the store. */
+  removable?: boolean;
+  /** Demo mode only: stores this account was removed from, mirroring store_membership_events. */
+  revokedEstablishmentIds?: string[];
+}
+
+function localStorePermissions(candidate: AppUser, establishmentId: string): StorePermission[] {
+  return candidate.establishmentPermissions?.[establishmentId]
+    ?? (candidate.establishmentIds.includes(establishmentId) ? ['*'] : []);
+}
+
+function localRevocationError(actor: AppUser, target: AppUser, establishmentId: string, users: AppUser[]) {
+  return storeMembershipRevocationError({
+    actorIsSuperAdmin: actor.role === 'super-admin',
+    actorPermissions: localStorePermissions(actor, establishmentId),
+    targetPermissions: localStorePermissions(target, establishmentId),
+    otherOwnerCount: users.filter((candidate) => candidate.id !== target.id
+      && candidate.establishmentIds.includes(establishmentId)
+      && localStorePermissions(candidate, establishmentId).includes('*')).length,
+    isSelf: actor.id === target.id,
+  });
 }
 
 interface AuthContextValue {
@@ -30,7 +52,7 @@ interface AuthContextValue {
   createUser: (input: { username: string; email: string; displayName: string; establishmentIds: string[]; password: string }) => Promise<void>;
   listUsers: () => Promise<AppUser[]>;
   deleteUser: (id: string) => Promise<void>;
-  createStoreUser: (input: { username: string; email: string; displayName: string; establishmentId: string; password: string; permissions: AppPermission[] }) => Promise<void>;
+  createStoreUser: (input: { username: string; email: string; displayName: string; establishmentId: string; password: string; permissions: AppPermission[] }) => Promise<{ restored: boolean }>;
   listStoreUsers: (establishmentId: string) => Promise<AppUser[]>;
   deleteStoreUser: (userId: string, establishmentId: string) => Promise<void>;
 }
@@ -241,14 +263,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const email = input.email.trim().toLowerCase();
     if (!username || !email || input.password.length < 8) throw new Error('Informe usuário, e-mail e senha com pelo menos 8 caracteres.');
     if (supabase && !user.isDemo) {
-      const { error } = await supabase.functions.invoke('admin-manage-users', {
+      const { data, error } = await supabase.functions.invoke('admin-manage-users', {
         body: { action: 'create_store', ...input, username, email },
       });
       if (error) throw new Error(await getFunctionErrorMessage(error, 'Não foi possível criar o usuário da loja.'));
-      return;
+      return { restored: data?.restored === true };
     }
     if (!demoModeAvailable) throw new Error('Configure o Supabase para habilitar a gestão de usuários.');
-    if (username === 'admin' || readUsers().some((candidate) =>
+    const users = readUsers();
+    // Same rule as public.restore_store_membership: an account removed only from
+    // this store, with no store access left, is re-admitted instead of duplicated.
+    const sameEmail = users.find((candidate) => candidate.email?.toLowerCase() === email);
+    if (sameEmail && !sameEmail.establishmentIds.length
+      && (sameEmail.revokedEstablishmentIds ?? []).includes(input.establishmentId)
+      && (sameEmail.revokedEstablishmentIds ?? []).every((id) => id === input.establishmentId)) {
+      if (users.some((candidate) => candidate.id !== sameEmail.id && candidate.username.toLowerCase() === username)) {
+        throw new Error('Este nome de usuário já está em uso.');
+      }
+      const restoredUser: AppUser = {
+        ...sameEmail,
+        username,
+        displayName: input.displayName.trim() || username,
+        establishmentIds: [input.establishmentId],
+        establishmentPermissions: { [input.establishmentId]: [...new Set(input.permissions)] },
+        passwordHash: await hashPassword(input.password),
+      };
+      window.localStorage.setItem(USERS_KEY, JSON.stringify(users.map((candidate) => candidate.id === sameEmail.id ? restoredUser : candidate)));
+      return { restored: true };
+    }
+    if (username === 'admin' || users.some((candidate) =>
       candidate.username.toLowerCase() === username || candidate.email?.toLowerCase() === email,
     )) {
       throw new Error('Já existe um usuário com esse nome.');
@@ -264,12 +307,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       passwordHash: await hashPassword(input.password),
       isDemo: true,
     };
-    window.localStorage.setItem(USERS_KEY, JSON.stringify([...readUsers(), newUser]));
+    window.localStorage.setItem(USERS_KEY, JSON.stringify([...users, newUser]));
     try {
       reconcileLocalEmployees(input.establishmentId, []);
     } catch (error) {
       throw new Error(`Subusuário criado, mas não foi possível vinculá-lo a Funcionários: ${error instanceof Error ? error.message : 'erro de armazenamento.'}`);
     }
+    return { restored: false };
   }, [user]);
 
   const listStoreUsers = useCallback<AuthContextValue['listStoreUsers']>(async (establishmentId) => {
@@ -281,9 +325,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (error) throw new Error(await getFunctionErrorMessage(error, 'Não foi possível listar os usuários da loja.'));
       return data.users as AppUser[];
     }
-    return readUsers().filter((candidate) => candidate.id !== user?.id && candidate.establishmentIds.includes(establishmentId))
+    const users = readUsers();
+    return users.filter((candidate) => candidate.id !== user?.id && candidate.establishmentIds.includes(establishmentId))
       .map((candidate) => {
-        const safeUser = { ...candidate };
+        const safeUser = {
+          ...candidate,
+          establishmentPermissions: {
+            ...candidate.establishmentPermissions,
+            [establishmentId]: localStorePermissions(candidate, establishmentId),
+          },
+          removable: localRevocationError(user, candidate, establishmentId, users) === null,
+        };
         delete safeUser.passwordHash;
         return safeUser;
       });
@@ -300,13 +352,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (error) throw new Error(await getFunctionErrorMessage(error, 'Não foi possível remover o usuário da loja.'));
       return;
     }
-    const updated = readUsers().flatMap((candidate) => {
-      if (candidate.id !== userId) return [candidate];
+    const users = readUsers();
+    const target = users.find((candidate) => candidate.id === userId && candidate.establishmentIds.includes(establishmentId));
+    if (!target) throw new Error('Usuário não encontrado nesta loja.');
+    const revocationError = localRevocationError(user, target, establishmentId, users);
+    if (revocationError) throw new Error(STORE_MEMBERSHIP_REVOCATION_MESSAGES[revocationError]);
+    // Revoking store access never deletes the account, even when it was the last store.
+    const updated = users.map((candidate) => {
+      if (candidate.id !== userId) return candidate;
       const establishmentIds = candidate.establishmentIds.filter((id) => id !== establishmentId);
-      if (!establishmentIds.length) return [];
       const establishmentPermissions = { ...candidate.establishmentPermissions };
       delete establishmentPermissions[establishmentId];
-      return [{ ...candidate, establishmentIds, establishmentPermissions }];
+      const revokedEstablishmentIds = [...new Set([...(candidate.revokedEstablishmentIds ?? []), establishmentId])];
+      return { ...candidate, establishmentIds, establishmentPermissions, revokedEstablishmentIds };
     });
     window.localStorage.setItem(USERS_KEY, JSON.stringify(updated));
   }, [user]);

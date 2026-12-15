@@ -7,6 +7,7 @@ import { STORE_PERMISSIONS } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { toast } from 'sonner';
 
@@ -101,7 +102,7 @@ export function StoreUserManagement({ establishment }: { establishment: Establis
     }
     setCreating(true);
     try {
-      await createStoreUser({
+      const { restored } = await createStoreUser({
         username, email, displayName, password,
         establishmentId: establishment.id, permissions,
       });
@@ -110,7 +111,9 @@ export function StoreUserManagement({ establishment }: { establishment: Establis
       setDisplayName('');
       setPassword('');
       setPermissions([]);
-      toast.success('Subusuário criado com as permissões selecionadas.');
+      toast.success(restored
+        ? 'Acesso religado: a conta que já existia voltou a esta loja com a nova senha e as permissões selecionadas.'
+        : 'Subusuário criado com as permissões selecionadas.');
       try {
         ++listVersion.current;
         setUsers(await listStoreUsers(establishment.id));
@@ -202,16 +205,23 @@ export function StoreUserManagement({ establishment }: { establishment: Establis
             return (
               <div key={item.id} className="flex items-start gap-3 py-3">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{item.displayName}</p>
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <span className="truncate">{item.displayName}</span>
+                    {granted.includes('*') && <Badge variant="secondary">Responsável</Badge>}
+                  </div>
                   <p className="text-xs text-muted-foreground">@{item.username}</p>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {granted.includes('*') ? 'Todas as permissões' : grantedNames.join(' · ') || 'Sem permissões'}
                   </p>
                 </div>
                 {removingId === item.id && <span role="status" className="text-xs text-muted-foreground">Removendo...</span>}
-                <Button type="button" variant="ghost" size="icon" className="text-destructive" disabled={creating || Boolean(removingId)} onClick={() => setRemoveTarget(item)} aria-label={`Remover ${item.username}`}>
-                  {removingId === item.id ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" />}
-                </Button>
+                {item.removable === false ? (
+                  <span className="text-xs text-muted-foreground">Sem permissão para remover</span>
+                ) : (
+                  <Button type="button" variant="ghost" size="icon" className="text-destructive" disabled={creating || Boolean(removingId)} onClick={() => setRemoveTarget(item)} aria-label={`Remover ${item.username}`}>
+                    {removingId === item.id ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" />}
+                  </Button>
+                )}
               </div>
             );
           })}
@@ -222,7 +232,7 @@ export function StoreUserManagement({ establishment }: { establishment: Establis
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Remover acesso?</AlertDialogTitle>
-            <AlertDialogDescription>Deseja remover o acesso de {removeTarget?.displayName} (@{removeTarget?.username}) à loja {establishment.name}? Se esta for a última loja do usuário, a conta também será excluída.</AlertDialogDescription>
+            <AlertDialogDescription>Deseja remover o acesso de {removeTarget?.displayName} (@{removeTarget?.username}) à loja {establishment.name}? A conta não é excluída: o usuário só perde o acesso a esta loja.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter><AlertDialogCancel>Cancelar</AlertDialogCancel><AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => { if (removeTarget) void remove(removeTarget); }}>Remover acesso</AlertDialogAction></AlertDialogFooter>
         </AlertDialogContent>
