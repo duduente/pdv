@@ -125,13 +125,14 @@ export function FinanceModule() {
   const [amount, setAmount] = useState('');
   const [dueDate, setDueDate] = useState(() => localDateKey(new Date()));
   const [paymentType, setPaymentType] = useState<'boleto' | 'pix'>('boleto');
+  const [inventoryPurchase, setInventoryPurchase] = useState(false);
   const [isRecurring, setIsRecurring] = useState(false);
   const [boletoCode, setBoletoCode] = useState('');
   const [billStatusFilter, setBillStatusFilter] = useState<'all' | 'paid' | 'overdue' | 'week' | 'later'>('all');
   const [billFromDate, setBillFromDate] = useState('');
   const [billToDate, setBillToDate] = useState('');
   const [editingBillId, setEditingBillId] = useState<string | null>(null);
-  const [billDraft, setBillDraft] = useState<Pick<FinanceBill, 'description' | 'amount' | 'dueDate' | 'boletoCode' | 'paymentType' | 'isRecurring'> | null>(null);
+  const [billDraft, setBillDraft] = useState<Pick<FinanceBill, 'description' | 'amount' | 'dueDate' | 'boletoCode' | 'paymentType' | 'isRecurring' | 'inventoryPurchase'> | null>(null);
 
   const refreshKitoBilling = useCallback(async (showLoading = false) => {
     const requestId = ++billingRequestId.current;
@@ -257,6 +258,7 @@ export function FinanceModule() {
       ...current,
       bills: [...current.bills, {
         id,
+        inventoryPurchase,
         description: description.trim(),
         amount: Math.round(value * 100) / 100,
         dueDate,
@@ -275,6 +277,7 @@ export function FinanceModule() {
     setAmount('');
     setDueDate(localDateKey(new Date()));
     setPaymentType('boleto');
+    setInventoryPurchase(false);
     setIsRecurring(false);
     setBoletoCode('');
     toast.success(isRecurring ? 'Conta recorrente cadastrada.' : 'Conta cadastrada.');
@@ -289,6 +292,7 @@ export function FinanceModule() {
       dueDate: bill.dueDate,
       boletoCode: bill.boletoCode,
       paymentType: bill.paymentType ?? 'boleto',
+      inventoryPurchase: bill.inventoryPurchase,
       isRecurring: bill.isRecurring ?? false,
     });
   };
@@ -472,6 +476,10 @@ export function FinanceModule() {
             </label>
             <label className="space-y-1 text-sm font-medium">{paymentType === 'pix' ? 'Chave ou código Pix' : 'Código do boleto'}<Input value={boletoCode} onChange={(event) => setBoletoCode(event.target.value)} /></label>
             <label className="flex items-center gap-2 text-sm font-medium sm:col-span-2 lg:col-span-5">
+              <input type="checkbox" checked={inventoryPurchase} onChange={(event) => setInventoryPurchase(event.target.checked)} />
+              Compra de estoque (saída de caixa, custo reconhecido na venda)
+            </label>
+            <label className="flex items-center gap-2 text-sm font-medium sm:col-span-2 lg:col-span-5">
               <input type="checkbox" checked={isRecurring} onChange={(event) => setIsRecurring(event.target.checked)} />
               Repetir este boleto todo mês
             </label>
@@ -519,6 +527,10 @@ export function FinanceModule() {
                   <label className="space-y-1 text-sm font-medium">{billDraft.paymentType === 'pix' ? 'Chave ou código Pix' : 'Código do boleto'}<Input value={billDraft.boletoCode} onChange={(event) => setBillDraft({ ...billDraft, boletoCode: event.target.value })} /></label>
                   <div className="flex gap-2 sm:col-span-2 lg:col-span-5">
                     <label className="flex items-center gap-2 text-sm font-medium">
+                      <input type="checkbox" checked={billDraft.inventoryPurchase ?? false} onChange={(event) => setBillDraft({ ...billDraft, inventoryPurchase: event.target.checked })} />
+                      Compra de estoque
+                    </label>
+                    <label className="flex items-center gap-2 text-sm font-medium">
                       <input type="checkbox" checked={billDraft.isRecurring ?? false} onChange={(event) => setBillDraft({ ...billDraft, isRecurring: event.target.checked })} />
                       Repetir este boleto todo mês
                     </label>
@@ -535,6 +547,7 @@ export function FinanceModule() {
                       <h3 className="font-semibold">{bill.description}</h3>
                       <BillStatusIndicator alert={alert} label={ALERT_LABELS[alert]} />
                       <Badge variant="outline">{bill.source === 'employee-settlement' ? 'Funcionário' : bill.paymentType === 'pix' ? 'Pix' : 'Boleto'}</Badge>
+                      {bill.inventoryPurchase && <Badge variant="outline">Compra de estoque</Badge>}
                       {bill.isRecurring && <Badge variant="outline">Mensal</Badge>}
                     </div>
                     <p className={cn('mt-1 text-base font-semibold', DUE_DATE_CLASSES[alert])}>Vencimento: {new Date(`${bill.dueDate}T00:00:00`).toLocaleDateString('pt-BR')}</p>
@@ -597,17 +610,20 @@ export function FinanceModule() {
             <>
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 <Card className="p-4"><p className="text-sm text-muted-foreground">Faturamento bruto</p><p className="mt-1 text-xl font-bold text-emerald-700">{formatCurrency(financialStatement.grossRevenue)}</p></Card>
-                <Card className="p-4"><p className="text-sm text-muted-foreground">Despesas registradas</p><p className="mt-1 text-xl font-bold">{formatCurrency(financialStatement.cashExpenseTotal)}</p></Card>
+                <Card className="p-4"><p className="text-sm text-muted-foreground">Saídas registradas no caixa</p><p className="mt-1 text-xl font-bold">{formatCurrency(financialStatement.cashExpenseTotal)}</p></Card>
                 <Card className="p-4"><p className="text-sm text-muted-foreground">Boletos/contas da loja pagos</p><p className="mt-1 text-xl font-bold">{formatCurrency(financialStatement.storeBillPaymentsTotal)}</p></Card>
                 <Card className="p-4"><p className="text-sm text-muted-foreground">Mensalidade/cobranças Kito pagas</p><p className="mt-1 text-xl font-bold">{formatCurrency(financialStatement.kitoBillPaymentsTotal)}</p></Card>
                 <Card className="p-4"><p className="text-sm text-muted-foreground">Total de saídas</p><p className="mt-1 text-xl font-bold text-rose-700">{formatCurrency(financialStatement.totalOutflows)}</p></Card>
                 <Card className="p-4"><p className="text-sm text-muted-foreground">Saldo do período · faturamento menos saídas</p><p className="mt-1 text-xl font-bold">{formatCurrency(financialStatement.balance)}</p></Card>
                 <Card className="p-4"><p className="text-sm text-muted-foreground">CMV conhecido · todas as vendas</p><p className="mt-1 text-xl font-bold">{formatCurrency(financialStatement.knownProductCost)}</p></Card>
                 {selectedEstablishment?.modules.delivery && <Card className="p-4"><p className="text-sm text-muted-foreground">CMV conhecido · delivery e retirada</p><p className="mt-1 text-xl font-bold">{formatCurrency(financialStatement.deliveryProductCost)}</p></Card>}
-                <Card className="p-4"><p className="text-sm text-muted-foreground">Resultado estimado · saldo menos CMV</p><p className="mt-1 text-xl font-bold">{formatCurrency(financialStatement.estimatedResult)}</p></Card>
+                <Card className="p-4"><p className="text-sm text-muted-foreground">Compras de estoque incluídas nas saídas</p><p className="mt-1 text-xl font-bold">{formatCurrency(financialStatement.inventoryPurchases)}</p></Card>
+                <Card className="p-4"><p className="text-sm text-muted-foreground">Despesas operacionais pagas</p><p className="mt-1 text-xl font-bold">{formatCurrency(financialStatement.operatingExpenses)}</p></Card>
+                <Card className="p-4"><p className="text-sm text-muted-foreground">Margem estimada</p><p className="mt-1 text-xl font-bold">{financialStatement.marginPercent.toFixed(2)}%</p></Card>
+                <Card className="p-4"><p className="text-sm text-muted-foreground">Resultado estimado</p><p className="mt-1 text-xl font-bold">{formatCurrency(financialStatement.estimatedResult)}</p></Card>
               </div>
               <p className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">
-                O CMV usa o custo registrado em cada venda{selectedEstablishment?.modules.delivery ? ', inclusive delivery e retirada' : ''}. {financialStatement.itemsWithoutCost} linha(s) de venda sem custo{selectedEstablishment?.modules.delivery ? ` (${financialStatement.deliveryItemsWithoutCost} em delivery/retirada)` : ''}; o resultado pode estar incompleto. O saldo não desconta CMV, pois não é uma saída de caixa. Se compras de mercadorias estiverem nas despesas ou contas pagas, o resultado estimado pode contar esses custos duas vezes.
+                O CMV usa o custo registrado em cada venda{selectedEstablishment?.modules.delivery ? ', inclusive delivery e retirada' : ''}. {financialStatement.itemsWithoutCost} linha(s) de venda sem custo{selectedEstablishment?.modules.delivery ? ` (${financialStatement.deliveryItemsWithoutCost} em delivery/retirada)` : ''}. {financialStatement.itemsWithoutCost > 0 && 'Estimativa parcial. '}O resultado desconta o CMV e as despesas operacionais pagas. Compras marcadas como estoque reduzem apenas o saldo. Lançamentos antigos sem classificação contam como despesas operacionais.
               </p>
 
               <Card className="p-5">

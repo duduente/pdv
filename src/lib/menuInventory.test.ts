@@ -38,6 +38,16 @@ function sale(items: SaleItem[]): CashSale {
 }
 
 describe('menu recipe inventory', () => {
+  it('uses the original menu ID of a pending order and freezes cost and recipe at payment', () => {
+    const menu = [{ ...menuItems[0], unitCost: 9 }];
+    const item = { ...saleItem, productId: 'order:abc:0:burger', menuItemId: 'burger', unitCost: 4 };
+    const [paid] = attachMenuRecipeSnapshots([item], menu);
+    menu[0].unitCost = 12;
+    expect(paid.unitCost).toBe(9);
+    expect(paid.stockConsumptions).toContainEqual({ productId: 'bread', quantity: 2 });
+    expect(attachMenuRecipeSnapshots([item], menuItems)[0].unitCost).toBeUndefined();
+  });
+
   it('snapshots ingredients per sale item quantity, including menu-prefixed IDs', () => {
     expect(attachMenuRecipeSnapshots([saleItem], menuItems)[0].stockConsumptions).toEqual([
       { productId: 'bread', quantity: 2 },

@@ -50,6 +50,7 @@ export function CommandsModule() {
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [itemName, setItemName] = useState('');
+  const [noCost, setNoCost] = useState(false);
   const [itemPrice, setItemPrice] = useState('');
   const [reservationDateTime, setReservationDateTime] = useState(getDefaultReservationDateTime);
   const [reservationCustomer, setReservationCustomer] = useState('');
@@ -89,6 +90,7 @@ export function CommandsModule() {
     setDraftVersion(JSON.stringify(command));
     setItemName('');
     setItemPrice('');
+    setNoCost(false);
   };
 
   const addItem = (item: SaleItem) => {
@@ -160,11 +162,13 @@ export function CommandsModule() {
     addItem({
       productId: createId(),
       name: itemName.trim(),
+      ...(noCost && { unitCost: 0 }),
       price: Math.round(price * 100) / 100,
       quantity: 1,
     });
     setItemName('');
     setItemPrice('');
+    setNoCost(false);
   };
 
   const removeCommand = (command: Command) => {
@@ -375,6 +379,10 @@ export function CommandsModule() {
               <Input value={itemName} onChange={(event) => setItemName(event.target.value)} placeholder="Outro item ou consumo" />
               <CurrencyInput value={Number(itemPrice) || 0} onValueChange={(value) => setItemPrice(value === null ? '' : String(value))} placeholder="Valor (R$)" />
               <Button type="button" variant="outline" onClick={addManualItem}><Plus className="mr-1 h-4 w-4" />Adicionar</Button>
+              <label className="flex items-center gap-2 text-sm sm:col-span-3">
+                <input type="checkbox" checked={noCost} onChange={(event) => setNoCost(event.target.checked)} />
+                Serviço ou item sem CMV (custo zero)
+              </label>
             </div>
             <div className="space-y-2">
               <h3 className="font-semibold">Itens consumidos</h3>

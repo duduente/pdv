@@ -53,6 +53,7 @@ export function buildFinancialStatement({
   const cashExpenseTotal = sumAmount(periodExpenses, (expense) => expense.amount);
   const storeBillPaymentsTotal = sumAmount(periodStoreBillPayments, (bill) => bill.amount);
   const kitoBillPaymentsTotal = sumAmount(periodKitoBillPayments, (bill) => bill.amount);
+  const operatingBills = sumAmount(periodStoreBillPayments.filter((bill) => !bill.inventoryPurchase), (bill) => bill.amount);
   const profit = calculateProfitSummary(periodSales, periodExpenses);
   const deliveryProfit = calculateProfitSummary(periodSales.filter((sale) => sale.origin === 'delivery'), []);
   const rows: FinancialStatementEntry[] = [
@@ -71,7 +72,7 @@ export function buildFinancialStatement({
       date: expense.createdAt,
       type: 'expense' as const,
       description: expense.description,
-      detail: `Despesa · ${expense.category} · ${expense.paymentMethod}`,
+      detail: `${expense.inventoryPurchase ? 'Compra de estoque' : 'Despesa'} · ${expense.category} · ${expense.paymentMethod}`,
       amount: expense.amount,
     })),
     ...periodStoreBillPayments.map((bill) => ({
@@ -79,7 +80,7 @@ export function buildFinancialStatement({
       date: bill.paidAt ?? bill.dueDate,
       type: 'expense' as const,
       description: bill.description,
-      detail: 'Boleto/conta da loja · pagamento confirmado',
+      detail: bill.inventoryPurchase ? 'Compra de estoque · pagamento confirmado' : 'Boleto/conta da loja · pagamento confirmado',
       amount: bill.amount,
     })),
     ...periodKitoBillPayments.map((bill) => ({
@@ -92,6 +93,12 @@ export function buildFinancialStatement({
     })),
   ].sort((first, second) => second.date.localeCompare(first.date));
 
+  const inventoryPurchases = sumAmount(
+    [...periodExpenses, ...periodStoreBillPayments].filter((entry) => entry.inventoryPurchase),
+    (entry) => entry.amount,
+  );
+  const operatingExpenses = Math.round((profit.expenseTotal + operatingBills + kitoBillPaymentsTotal) * 100) / 100;
+  const estimatedResult = Math.round((profit.estimatedProfit - operatingBills - kitoBillPaymentsTotal) * 100) / 100;
   return {
     rows,
     grossRevenue,
@@ -104,6 +111,9 @@ export function buildFinancialStatement({
     itemsWithoutCost: profit.itemsWithoutCost,
     deliveryProductCost: deliveryProfit.knownProductCost,
     deliveryItemsWithoutCost: deliveryProfit.itemsWithoutCost,
-    estimatedResult: Math.round((profit.estimatedProfit - storeBillPaymentsTotal - kitoBillPaymentsTotal) * 100) / 100,
+    inventoryPurchases: Math.round(inventoryPurchases * 100) / 100,
+    estimatedResult,
+    operatingExpenses,
+    marginPercent: grossRevenue > 0 ? Math.round(estimatedResult / grossRevenue * 10000) / 100 : 0,
   };
 }

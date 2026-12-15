@@ -37,7 +37,11 @@ vi.mock('@/store', () => ({
 vi.mock('@/auth/AuthContext', () => ({
   useAuth: () => ({ user: { role: 'super-admin', isDemo: fixtures.isDemo, id: 'user', displayName: 'Teste' } }),
 }));
-vi.mock('@/lib/supabase', () => ({ supabase: {} }));
+vi.mock('@/lib/supabase', () => ({ supabase: {
+  from: () => ({ select: () => ({ eq: (_field: string, key: string) => ({
+    maybeSingle: async () => ({ data: { value: fixtures.values[key] ?? [] }, error: null }),
+  }) }) }),
+} }));
 vi.mock('@/lib/atomicEmployeeRecords', () => ({ commitEmployeeRecords: fixtures.commit, commitCashSessionClose: fixtures.close }));
 vi.mock('recharts', async (importOriginal) => ({
   ...await importOriginal<typeof import('recharts')>(),
@@ -102,12 +106,15 @@ it('commits a stock sale, movement and employee commission together', async () =
     [...container.querySelectorAll('button')].find((item) => item.textContent?.includes('Produto teste'))?.click();
   });
   await act(async () => { [...container.querySelectorAll('button')].find((item) => item.textContent?.includes('Informar pagamento'))?.click(); });
+  await act(async () => {
+    fixtures.setters['inventory:store']([{ id: 'p', name: 'Produto teste', price: 10, unitCost: 6, stock: 5, unit: 'un' }]);
+  });
   await act(async () => { [...container.querySelectorAll('button')].find((item) => item.textContent === 'Confirmar teste')?.click(); });
   expect(fixtures.commit).toHaveBeenCalledOnce();
   const operations = fixtures.commit.mock.calls[0][1];
   expect(operations).toHaveLength(4);
   expect(operations.find((entry) => entry.snapshot.key === 'cash-register:store')?.value).toMatchObject({
-    sales: [{ employeeId: 'employee', employeeCommissionPercent: 10, total: 10, items: [{ unitCost: 4 }] }],
+    sales: [{ employeeId: 'employee', employeeCommissionPercent: 10, total: 10, items: [{ unitCost: 6 }] }],
   });
   expect(operations.find((entry) => entry.snapshot.key === 'inventory:store')?.value).toMatchObject([{ stock: 4 }]);
   expect(operations.find((entry) => entry.snapshot.key === 'inventory-movements:store')?.value).toMatchObject([{ productId: 'p', quantity: 1 }]);
@@ -177,7 +184,7 @@ it('uses the employee selected in the sale as the service professional', async (
   await click(container, 'Informar pagamento');
   await click(container, 'Confirmar teste');
   expect(fixtures.commit.mock.calls[0][1].find((entry) => entry.snapshot.key === 'cash-register:store')?.value).toMatchObject({
-    sales: [{ employeeId: 'employee', employeeCommissionPercent: 10, items: [{ professional: 'Ana' }] }],
+    sales: [{ employeeId: 'employee', employeeCommissionPercent: 10, items: [{ professional: 'Ana', unitCost: 0 }] }],
   });
   await cleanup();
 });
@@ -193,7 +200,7 @@ it('retains the service professional selector when employees are disabled', asyn
   await click(container, 'Informar pagamento');
   await click(container, 'Confirmar teste');
   expect(fixtures.commit.mock.calls[0][1].find((entry) => entry.snapshot.key === 'cash-register:store')?.value).toMatchObject({
-    sales: [{ items: [{ professional: 'Ana' }] }],
+    sales: [{ items: [{ professional: 'Ana', unitCost: 0 }] }],
   });
   await cleanup();
 });
@@ -345,10 +352,28 @@ it('shows delivery reports and enabled origins when there are no sales', async (
   await cleanup();
 });
 
-it('records menu costs for command items when the sale is paid', async () => {
+it('keeps payment open until the current menu can be read', async () => {
   setupRecords();
   fixtures.values['commands:store'] = [{
     ...command, items: [{ productId: 'menu:item', name: 'Café', price: 10, quantity: 1 }],
+  }];
+  const { container, cleanup } = await renderCash();
+  await selectOrigin(container, 'comanda');
+  await click(container, 'Cobrar comanda');
+  await click(container, 'Informar pagamento');
+  fixtures.values['menu-items:store'] = 'invalid';
+  await click(container, 'Confirmar teste');
+  expect(fixtures.commit).not.toHaveBeenCalled();
+  fixtures.values['menu-items:store'] = [{ id: 'item', unitCost: 3 }];
+  await click(container, 'Confirmar teste');
+  expect(fixtures.commit).toHaveBeenCalledOnce();
+  await cleanup();
+});
+
+it('records menu costs for command items when the sale is paid', async () => {
+  setupRecords();
+  fixtures.values['commands:store'] = [{
+    ...command, items: [{ productId: 'menu:item', name: 'Café', price: 10, quantity: 1, unitCost: 1 }],
   }];
   fixtures.values['menu-items:store'] = [{
     id: 'item', name: 'Café', price: 10, unitCost: 3,
@@ -360,10 +385,14 @@ it('records menu costs for command items when the sale is paid', async () => {
   await selectOrigin(container, 'comanda');
   await click(container, 'Cobrar comanda');
   await click(container, 'Informar pagamento');
+  fixtures.values['menu-items:store'] = [{
+    id: 'item', name: 'Café', price: 10, unitCost: 5,
+    ingredients: [{ productId: 'coffee', quantity: 0.02 }],
+  }];
   await click(container, 'Confirmar teste');
   const operations = fixtures.commit.mock.calls[0][1];
   expect(operations.find((entry) => entry.snapshot.key === 'cash-register:store')?.value).toMatchObject({
-    sales: [{ items: [{ productId: 'menu:item', unitCost: 3, stockConsumptions: [{ productId: 'coffee', quantity: 0.02 }] }] }],
+    sales: [{ items: [{ productId: 'menu:item', unitCost: 5, stockConsumptions: [{ productId: 'coffee', quantity: 0.02 }] }] }],
   });
   expect(operations.find((entry) => entry.snapshot.key === 'inventory:store')?.value).toMatchObject([{ stock: 0.98 }]);
   expect(operations.find((entry) => entry.snapshot.key === 'inventory-movements:store')?.value).toMatchObject([

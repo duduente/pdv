@@ -181,6 +181,7 @@ export interface InventoryMovement {
 }
 
 export interface SaleItem {
+  menuItemId?: string;
   productId: string;
   name: string;
   price: number;
@@ -302,6 +303,7 @@ export interface CashMovement {
 }
 
 export interface CashExpense {
+  inventoryPurchase?: boolean;
   id: string;
   establishmentId: string;
   sessionId?: string;

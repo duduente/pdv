@@ -46,6 +46,45 @@ const createBill = (id: string, paidAt?: string, recurringMonth?: string): Finan
 });
 
 describe('extrato financeiro', () => {
+  it.each(['caixa', 'conta'])('reconhece o estoque no CMV uma única vez (compra via %s)', (source) => {
+    const date = '2026-11-09T10:00:00';
+    const sale = createSale('sale', date, 100);
+    sale.items[0].unitCost = 40;
+    const statement = buildFinancialStatement({
+      sales: [sale],
+      expenses: source === 'caixa' ? [{ ...createExpense('stock', date, 40), inventoryPurchase: true }] : [],
+      storeBills: source === 'conta' ? [{ ...createBill('stock', date), amount: 40, inventoryPurchase: true }] : [],
+      kitoBills: [],
+      period: 'day',
+      referenceDate: '2026-11-09',
+    });
+    expect(statement).toMatchObject({
+      grossRevenue: 100, knownProductCost: 40, inventoryPurchases: 40, operatingExpenses: 0,
+      balance: 60, estimatedResult: 60, marginPercent: 60,
+    });
+  });
+
+  it('separa compras ainda não vendidas das despesas de mesmo valor', () => {
+    const date = '2026-11-09T10:00:00';
+    const statement = buildFinancialStatement({
+      sales: [],
+      expenses: [
+        createExpense('rent', date, 25),
+        { ...createExpense('cancelled', date, 25, date), inventoryPurchase: true },
+      ],
+      storeBills: [
+        { ...createBill('stock', date), inventoryPurchase: true },
+        { ...createBill('pending'), inventoryPurchase: true },
+      ],
+      kitoBills: [],
+      period: 'day',
+      referenceDate: '2026-11-09',
+    });
+    expect(statement).toMatchObject({
+      balance: -50, estimatedResult: -25, inventoryPurchases: 25, operatingExpenses: 25, marginPercent: 0,
+    });
+  });
+
   it('sums only valid sales, expenses and bill payments within the selected period', () => {
     const statement = buildFinancialStatement({
       sales: [
