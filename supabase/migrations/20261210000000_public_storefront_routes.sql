@@ -231,6 +231,64 @@ $$;
 
 revoke all on function public.public_storefront_append(text, text, jsonb) from public, anon, authenticated;
 
+-- Daily limit of public bookings/orders per contact (WhatsApp/phone) and store.
+-- The contact is kept only as a sha256 hash of the store id and its digits, never in clear text.
+-- Only the security definer functions below touch this table: RLS on, no policies, no grants.
+create table if not exists public.public_storefront_rate_limits (
+  tenant_id text not null references public.establishments (id) on delete cascade,
+  kind text not null check (kind in ('appointment', 'order')),
+  contact_hash text not null,
+  day date not null,
+  hits integer not null default 0,
+  primary key (tenant_id, kind, contact_hash, day)
+);
+create index if not exists public_storefront_rate_limits_day_idx on public.public_storefront_rate_limits (day);
+alter table public.public_storefront_rate_limits enable row level security;
+revoke all on table public.public_storefront_rate_limits from public, anon, authenticated;
+
+-- Limits per contact, store and day (America/Sao_Paulo). Change the numbers here.
+create or replace function public.public_storefront_daily_limit(p_kind text)
+returns integer
+language sql
+immutable
+set search_path = pg_catalog
+as $$
+  select case p_kind
+    when 'appointment' then 3
+    when 'order' then 5
+  end;
+$$;
+
+revoke all on function public.public_storefront_daily_limit(text) from public, anon, authenticated;
+
+-- Counts one use for the contact today; returns false (and counts nothing) when the limit was reached.
+-- Called right before the write, so only accepted bookings/orders count. Past days are removed here.
+create or replace function public.public_storefront_take_quota(p_tenant text, p_kind text, p_contact text)
+returns boolean
+language plpgsql
+volatile
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  v_today date := (now() at time zone 'America/Sao_Paulo')::date;
+  v_hash text := encode(sha256(convert_to(
+    p_tenant || ':' || regexp_replace(coalesce(p_contact, ''), '\D', '', 'g'), 'UTF8')), 'hex');
+  v_hits integer;
+begin
+  delete from public.public_storefront_rate_limits where day < v_today;
+  insert into public.public_storefront_rate_limits as quota (tenant_id, kind, contact_hash, day, hits)
+  values (p_tenant, p_kind, v_hash, v_today, 1)
+  on conflict (tenant_id, kind, contact_hash, day) do update
+    set hits = quota.hits + 1
+    where quota.hits < public.public_storefront_daily_limit(p_kind)
+  returning quota.hits into v_hits;
+  return v_hits is not null;
+end;
+$$;
+
+revoke all on function public.public_storefront_take_quota(text, text, text) from public, anon, authenticated;
+
 -- POST /agendar/:slug
 -- p_input: {serviceId, professionalId?, date: 'YYYY-MM-DD', time: 'HH:MM', clientName, whatsapp}
 create or replace function public.create_public_appointment(p_slug text, p_input jsonb)
@@ -361,6 +419,10 @@ begin
       and item ->> 'time' = p_input ->> 'time'
   ) then
     return jsonb_build_object('status', 'slot_unavailable');
+  end if;
+
+  if not public.public_storefront_take_quota(tenant, 'appointment', whatsapp) then
+    return jsonb_build_object('status', 'rate_limited');
   end if;
 
   appointment := jsonb_strip_nulls(jsonb_build_object(
@@ -514,6 +576,9 @@ begin
   ));
 
   perform pg_advisory_xact_lock(hashtextextended('menu-orders:' || tenant, 0));
+  if not public.public_storefront_take_quota(tenant, 'order', phone) then
+    return jsonb_build_object('status', 'rate_limited');
+  end if;
   perform public.public_storefront_append(tenant, 'menu-orders', new_order);
 
   return jsonb_build_object(

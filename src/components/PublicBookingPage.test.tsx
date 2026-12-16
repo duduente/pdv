@@ -129,3 +129,14 @@ it('marks busy slots as unavailable without exposing who booked them', async () 
   await act(async () => root.unmount());
   container.remove();
 });
+
+it('explains the daily limit without reloading the page or confirming', async () => {
+  fixtures.create.mockResolvedValue({ status: 'rate_limited' });
+  const onDataChanged = vi.fn();
+  const { container, cleanup } = await openConfirmation(onDataChanged);
+  await click(container, 'Confirmar Agendamento');
+  expect(container.textContent).not.toContain('Agendamento Confirmado!');
+  expect(fixtures.error).toHaveBeenCalledWith(expect.stringContaining('limite de agendamentos online de hoje'), { duration: 10000 });
+  expect(onDataChanged).not.toHaveBeenCalled();
+  await cleanup();
+});

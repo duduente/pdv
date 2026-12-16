@@ -11,6 +11,12 @@ import type {
 /** Reasons a public page cannot be shown. */
 export type PublicUnavailableStatus = 'not_found' | 'inactive' | 'module_disabled';
 
+/**
+ * The contact (WhatsApp/phone) reached today's limit of online bookings or orders in this store.
+ * Only the database applies it; the local demo mode has no limit.
+ */
+export type PublicRateLimitedStatus = 'rate_limited';
+
 export interface PublicEstablishment {
   id: string;
   slug: string;
@@ -70,7 +76,7 @@ export interface PublicAppointment {
 
 export type PublicAppointmentResult =
   | { status: 'ok'; appointment: PublicAppointment }
-  | { status: PublicUnavailableStatus | 'slot_unavailable' | 'invalid_input' };
+  | { status: PublicUnavailableStatus | 'slot_unavailable' | 'invalid_input' | PublicRateLimitedStatus };
 
 export interface PublicOrderInput {
   items: { productId: string; quantity: number }[];
@@ -95,7 +101,7 @@ export interface PublicOrderReceipt {
 export type PublicOrderResult =
   | { status: 'ok'; order: PublicOrderReceipt }
   | { status: 'total_mismatch'; total: number }
-  | { status: PublicUnavailableStatus | 'invalid_input' };
+  | { status: PublicUnavailableStatus | 'invalid_input' | PublicRateLimitedStatus };
 
 /** Network or server failure (as opposed to a business refusal, which is a result status). */
 export class PublicStoreError extends Error {}

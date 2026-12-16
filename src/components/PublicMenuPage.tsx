@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Plus, Minus, ShoppingBag, X, MessageCircle, ExternalLink, Copy,
   Trash2, UtensilsCrossed, Check,
 } from 'lucide-react';
 import { formatCurrency } from '@/mockData';
-import type { CartItem, Establishment, PaymentMethod, PaymentSplit } from '@/types';
+import type { Establishment, PaymentMethod, PaymentSplit } from '@/types';
 import { createPublicOrder, PublicStoreError, type PublicMenuData } from '@/lib/publicStore';
 import { buildTrackingUrl, copyText } from '@/lib/publicLinks';
 import { Button } from '@/components/ui/button';
@@ -18,6 +18,12 @@ import { PublicStorefrontHero, PublicStorefrontSections } from '@/components/Pub
 import { useLanguage } from '@/i18n';
 import { LanguageSelector } from '@/components/LanguageSelector';
 
+/** The bag keeps only ids and quantities: name and price always come from the menu currently loaded. */
+interface CartLine {
+  id: string;
+  quantity: number;
+}
+
 export function PublicMenuPage({ slug, data, onDataChanged }: {
   slug: string;
   data: PublicMenuData;
@@ -26,7 +32,7 @@ export function PublicMenuPage({ slug, data, onDataChanged }: {
   const { t } = useLanguage();
   const { menuItems, menuCategories, deliverySettings } = data;
   const [activeCat, setActiveCat] = useState('all');
-  const [cart, setCart] = useState<CartItem[]>([]);
+  const [cart, setCart] = useState<CartLine[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
@@ -56,9 +62,29 @@ export function PublicMenuPage({ slug, data, onDataChanged }: {
     ? menuItems
     : menuItems.filter((i) => i.category === activeCat);
 
-  const cartTotal = cart.reduce((sum, i) => sum + i.price * i.quantity, 0);
+  const cartItems = cart.flatMap((line) => {
+    const item = menuItems.find((menuItem) => menuItem.id === line.id);
+    return item ? [{ ...item, quantity: line.quantity }] : [];
+  });
+  const cartTotal = cartItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
   const totalWithDelivery = cartTotal + deliverySettings.deliveryFee;
-  const cartCount = cart.reduce((sum, i) => sum + i.quantity, 0);
+  const cartCount = cartItems.reduce((sum, i) => sum + i.quantity, 0);
+
+  // Items the store removed from the menu (seen after a reload) leave the bag with a notice.
+  // The toast has a fixed id, so running this twice (React StrictMode) still shows a single notice.
+  useEffect(() => {
+    const kept = cart.filter((line) => menuItems.some((item) => item.id === line.id));
+    const removed = cart.length - kept.length;
+    if (!removed) return;
+    setCart((prev) => prev.filter((line) => menuItems.some((item) => item.id === line.id)));
+    if (!kept.length) {
+      setCheckoutOpen(false);
+      setPaymentDialogOpen(false);
+    }
+    toast.warning(t(removed === 1
+      ? 'Um item saiu do cardápio e foi retirado da sacola. Confira o total.'
+      : 'Alguns itens saíram do cardápio e foram retirados da sacola. Confira o total.'), { id: 'public-menu-removed-items' });
+  }, [cart, menuItems, t]);
 
   const searchPostalCode = async (value: string) => {
     const lookupId = ++postalCodeLookupId.current;
@@ -82,13 +108,13 @@ export function PublicMenuPage({ slug, data, onDataChanged }: {
     }
   };
 
-  const addToCart = (id: string, name: string, price: number, image: string) => {
+  const addToCart = (id: string, name: string) => {
     setCart((prev) => {
       const existing = prev.find((i) => i.id === id);
       if (existing) {
         return prev.map((i) => i.id === id ? { ...i, quantity: i.quantity + 1 } : i);
       }
-      return [...prev, { id, name, price, quantity: 1, image }];
+      return [...prev, { id, quantity: 1 }];
     });
     toast.success(`${name} adicionado à sacola`);
   };
@@ -106,6 +132,11 @@ export function PublicMenuPage({ slug, data, onDataChanged }: {
   };
 
   const startOrder = () => {
+    if (!cartItems.length) {
+      setCheckoutOpen(false);
+      toast.error(t('Sacola vazia'));
+      return;
+    }
     if (customerName.trim().length < 2 || address.trim().length < 5 || digitsOnly(phone).length < 8 || !document.trim()) {
       toast.error(t('Preencha nome, endereço, telefone e CPF/CNPJ para continuar'));
       return;
@@ -118,12 +149,18 @@ export function PublicMenuPage({ slug, data, onDataChanged }: {
   };
 
   const sendOrder = async (splits: PaymentSplit[]) => {
+    if (!cartItems.length) {
+      setPaymentDialogOpen(false);
+      setCheckoutOpen(false);
+      toast.error(t('Sacola vazia'));
+      return false;
+    }
     // Opened before the request so the browser does not block it as a pop-up.
     const whatsappWindow = window.open('', '_blank');
     let result;
     try {
       result = await createPublicOrder(slug, {
-        items: cart.map((item) => ({ productId: item.id, quantity: item.quantity })),
+        items: cartItems.map((item) => ({ productId: item.id, quantity: item.quantity })),
         customerName: customerName.trim(),
         address: address.trim(),
         postalCode: digitsOnly(postalCode),
@@ -138,6 +175,10 @@ export function PublicMenuPage({ slug, data, onDataChanged }: {
     }
     if (result.status !== 'ok') {
       whatsappWindow?.close();
+      if (result.status === 'rate_limited') {
+        toast.error(t('Você atingiu o limite de pedidos online de hoje nesta loja. Para pedir de novo, fale com a loja pelo WhatsApp.'), { duration: 10000 });
+        return false;
+      }
       if (result.status === 'total_mismatch') {
         toast.error(t('Os preços do cardápio foram atualizados. Confira o total e informe o pagamento novamente.'));
       } else if (result.status === 'invalid_input') {
@@ -234,7 +275,7 @@ export function PublicMenuPage({ slug, data, onDataChanged }: {
                       size="sm"
                       className="rounded-full px-4"
                       style={{ backgroundColor: accent }}
-                      onClick={() => addToCart(item.id, item.name, item.price, item.image)}
+                      onClick={() => addToCart(item.id, item.name)}
                     >
                       <Plus className="mr-1 h-4 w-4" />
                       {t('Adicionar')}
@@ -289,13 +330,13 @@ export function PublicMenuPage({ slug, data, onDataChanged }: {
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-3 scrollbar-thin">
-              {cart.length === 0 && (
+              {cartItems.length === 0 && (
                 <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
                   <ShoppingBag className="h-12 w-12 mb-2 opacity-30" />
                   <p>{t('Sacola vazia')}</p>
                 </div>
               )}
-              {cart.map((item) => (
+              {cartItems.map((item) => (
                 <div key={item.id} className="flex items-center gap-3 rounded-lg border p-2">
                   <img src={item.image} alt={item.name} className="h-14 w-14 rounded-lg object-cover" />
                   <div className="flex-1">
@@ -321,7 +362,7 @@ export function PublicMenuPage({ slug, data, onDataChanged }: {
               ))}
             </div>
 
-            {cart.length > 0 && (
+            {cartItems.length > 0 && (
               <div className="border-t p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-lg font-semibold">{t('Total')}</span>
@@ -351,7 +392,7 @@ export function PublicMenuPage({ slug, data, onDataChanged }: {
               {t('Confirmar Pedido')}
             </h2>
             <div className="space-y-2 mb-4">
-              {cart.map((item) => (
+              {cartItems.map((item) => (
                 <div key={item.id} className="flex items-center justify-between text-sm">
                   <span>{item.quantity}x {item.name}</span>
                   <span className="font-medium">{formatCurrency(item.price * item.quantity)}</span>

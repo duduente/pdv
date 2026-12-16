@@ -39,6 +39,10 @@ insert into public.tenant_records (storage_key, tenant_id, value) values
   ('menu-items:pst-other', 'pst-other', '[{"id": "other-item", "name": "Outro", "price": 1, "category": "", "image": ""}]');
 select set_config('app.atomic_employee_write', '0', true), set_config('app.staff_projection_write', '0', true);
 
+-- A counter left from a previous day: removed by the next public write.
+insert into public.public_storefront_rate_limits (tenant_id, kind, contact_hash, day, hits) values
+  ('pst-active', 'order', repeat('0', 64), (now() at time zone 'America/Sao_Paulo')::date - 1, 5);
+
 create temporary table pst_context as
 select to_char((now() at time zone 'America/Sao_Paulo')::date + 1, 'YYYY-MM-DD') as tomorrow;
 grant select on pst_context to anon;
@@ -154,6 +158,54 @@ begin
   result := public.create_public_order('pst-loja-sem-modulos', base_order);
   if result ->> 'status' <> 'module_disabled' then raise exception 'FALHA: pedido sem módulo: %', result; end if;
 
+  -- Daily limit per contact and store: 3 bookings. The same number in another format counts as the same contact.
+  for i in 0..2 loop
+    result := public.create_public_appointment('pst-loja-ativa', jsonb_build_object(
+      'serviceId', 'svc-1', 'date', tomorrow, 'time', to_char(time '12:00' + i * interval '30 minutes', 'HH24:MI'),
+      'clientName', 'Limite', 'whatsapp', case when i = 1 then '11955554444' else '(11) 95555-4444' end));
+    if result ->> 'status' <> 'ok' then raise exception 'FALHA: agendamento % dentro do limite recusado: %', i + 1, result; end if;
+  end loop;
+  result := public.create_public_appointment('pst-loja-ativa', jsonb_build_object(
+    'serviceId', 'svc-1', 'date', tomorrow, 'time', '13:30', 'clientName', 'Limite', 'whatsapp', '11 95555-4444'));
+  if result ->> 'status' <> 'rate_limited' then raise exception 'FALHA: 4º agendamento do mesmo contato aceito: %', result; end if;
+  -- Invalid input is still reported before the limit.
+  result := public.create_public_appointment('pst-loja-ativa', jsonb_build_object(
+    'serviceId', 'nao-existe', 'date', tomorrow, 'time', '13:30', 'clientName', 'Limite', 'whatsapp', '11 95555-4444'));
+  if result ->> 'status' <> 'invalid_input' then raise exception 'FALHA: validação depois do limite: %', result; end if;
+  result := public.create_public_appointment('pst-loja-ativa', jsonb_build_object(
+    'serviceId', 'svc-1', 'date', tomorrow, 'time', '13:30', 'clientName', 'Outro', 'whatsapp', '11 94444-5555'));
+  if result ->> 'status' <> 'ok' then raise exception 'FALHA: limite bloqueou outro contato: %', result; end if;
+
+  -- Daily limit for orders: 5 per contact and store (one was already sent above with this phone).
+  for i in 2..5 loop
+    result := public.create_public_order('pst-loja-ativa', base_order);
+    if result ->> 'status' <> 'ok' then raise exception 'FALHA: pedido % dentro do limite recusado: %', i, result; end if;
+  end loop;
+  result := public.create_public_order('pst-loja-ativa', jsonb_set(base_order, '{phone}', '"(11) 96666-3333"'));
+  if result ->> 'status' <> 'rate_limited' then raise exception 'FALHA: 6º pedido do mesmo contato aceito: %', result; end if;
+  result := public.create_public_order('pst-loja-ativa',
+    jsonb_set(base_order, '{paymentSplits}', '[{"method": "pix", "amount": 1}]'));
+  if result ->> 'status' <> 'total_mismatch' then raise exception 'FALHA: validação do total depois do limite: %', result; end if;
+  result := public.create_public_order('pst-loja-ativa', jsonb_set(base_order, '{phone}', '"11 93333-6666"'));
+  if result ->> 'status' <> 'ok' then raise exception 'FALHA: limite bloqueou outro telefone: %', result; end if;
+
+  -- Visitors cannot read or change the control table, nor call its helpers.
+  begin
+    perform 1 from public.public_storefront_rate_limits;
+    raise exception 'FALHA: anon leu a tabela de limites.';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    delete from public.public_storefront_rate_limits;
+    raise exception 'FALHA: anon apagou a tabela de limites.';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.public_storefront_take_quota('pst-active', 'order', '1');
+    raise exception 'FALHA: anon executou a função de limite.';
+  exception when insufficient_privilege then null;
+  end;
+
   -- Internal helpers are not callable by visitors.
   begin
     perform public.public_storefront_append('pst-active', 'menu-orders', '{}'::jsonb);
@@ -170,13 +222,37 @@ declare
   orders jsonb := (select value from public.tenant_records where storage_key = 'menu-orders:pst-active');
   appointments jsonb := (select value from public.tenant_records where storage_key = 'appointments:pst-active');
 begin
-  if jsonb_array_length(orders) <> 1 or orders #>> '{0,items,0,price}' <> '25.50'
+  -- 1 + 4 orders within the limit + 1 from another phone; the refused ones were not stored.
+  if jsonb_array_length(orders) <> 6 or orders #>> '{0,items,0,price}' <> '25.50'
     or (orders #>> '{0,deliveryFee}')::numeric <> 7 or orders #>> '{0,document}' <> '12345678909' then
     raise exception 'FALHA: pedido gravado: %', orders;
   end if;
-  if jsonb_array_length(appointments) <> 2 or appointments #>> '{1,clientName}' <> 'Maria'
+  -- existing + Maria + 3 within the limit + 1 from another contact.
+  if jsonb_array_length(appointments) <> 6 or appointments #>> '{1,clientName}' <> 'Maria'
     or appointments #>> '{1,whatsapp}' <> '11 98888-1111' then
     raise exception 'FALHA: agendamento gravado: %', appointments;
+  end if;
+  -- The control table keeps hashes only, never the contact in clear text.
+  if exists (select 1 from public.public_storefront_rate_limits
+      where contact_hash like '%95555%' or contact_hash like '%96666%' or contact_hash !~ '^[0-9a-f]{64}$') then
+    raise exception 'FALHA: contato guardado em claro na tabela de limites.';
+  end if;
+  if (select hits from public.public_storefront_rate_limits
+      where tenant_id = 'pst-active' and kind = 'appointment'
+        and contact_hash = encode(sha256(convert_to('pst-active:11955554444', 'UTF8')), 'hex')) <> 3
+    or (select hits from public.public_storefront_rate_limits
+      where tenant_id = 'pst-active' and kind = 'order'
+        and contact_hash = encode(sha256(convert_to('pst-active:11966663333', 'UTF8')), 'hex')) <> 5 then
+    raise exception 'FALHA: contagem da tabela de limites.';
+  end if;
+  if not (select relrowsecurity from pg_class where oid = 'public.public_storefront_rate_limits'::regclass)
+    or has_table_privilege('anon', 'public.public_storefront_rate_limits', 'select')
+    or has_table_privilege('authenticated', 'public.public_storefront_rate_limits', 'select') then
+    raise exception 'FALHA: tabela de limites sem RLS ou com acesso público.';
+  end if;
+  if exists (select 1 from public.public_storefront_rate_limits
+      where day < (now() at time zone 'America/Sao_Paulo')::date) then
+    raise exception 'FALHA: contadores de dias anteriores não foram apagados.';
   end if;
   raise notice 'OK: rotas públicas validadas.';
 end;

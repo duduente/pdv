@@ -82,6 +82,8 @@ export function PublicBookingPage({ slug, data, onDataChanged }: {
         onDataChanged();
       } else if (result.status === 'invalid_input') {
         toast.error(t('Confira os dados informados e tente novamente.'));
+      } else if (result.status === 'rate_limited') {
+        toast.error(t('Você atingiu o limite de agendamentos online de hoje nesta loja. Para agendar de novo, fale com a loja pelo WhatsApp.'), { duration: 10000 });
       } else {
         toast.error(t('Esta loja não está aceitando agendamentos online no momento.'));
         onDataChanged();

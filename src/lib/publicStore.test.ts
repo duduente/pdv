@@ -72,6 +72,18 @@ describe('Supabase mode', () => {
     await expect(createPublicAppointment('loja', input)).resolves.toEqual({ status: 'slot_unavailable' });
     expect(rpc.client.rpc).toHaveBeenCalledWith('create_public_appointment', { p_slug: 'loja', p_input: input });
   });
+
+  it('passes the daily limit refusal through to the page', async () => {
+    rpc.client = { rpc: vi.fn().mockResolvedValue({ data: { status: 'rate_limited' }, error: null }) };
+    const input = { serviceId: 's', date: '2026-12-14', time: '09:00', clientName: 'Ana', whatsapp: '11999999999' };
+    await expect(createPublicAppointment('loja', input)).resolves.toEqual({ status: 'rate_limited' });
+    const order = {
+      items: [{ productId: 'i', quantity: 1 }], customerName: 'Ana', address: 'Rua A, 1', postalCode: '',
+      phone: '11999999999', document: '12345678909', paymentSplits: [{ method: 'pix' as const, amount: 10 }],
+    };
+    await expect(createPublicOrder('loja', order)).resolves.toEqual({ status: 'rate_limited' });
+    expect(rpc.client.rpc).toHaveBeenLastCalledWith('create_public_order', { p_slug: 'loja', p_input: order });
+  });
 });
 
 describe('local demo mode (no Supabase)', () => {
