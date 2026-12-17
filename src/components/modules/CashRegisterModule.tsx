@@ -10,7 +10,7 @@ import { useApp } from '@/store';
 import { useAuth } from '@/auth/AuthContext';
 import { hasStorePermission } from '@/auth/permissions';
 import { PERSISTENT_STATE_ERROR_EVENT, syncPersistentState, usePersistentState } from '@/hooks/usePersistentState';
-import { commitCashSessionClose, commitEmployeeRecords, type AtomicRecordOperation } from '@/lib/atomicEmployeeRecords';
+import { commitCashSessionChange, commitEmployeeRecords, type AtomicRecordOperation } from '@/lib/atomicEmployeeRecords';
 import { paymentMenu } from '@/lib/paymentMenu';
 import { supabase } from '@/lib/supabase';
 import { calculateExpectedCash, calculateProfitSummary, closeCashSession, getPeriodRange, isDateInReportPeriod, type ReportPeriod } from '@/lib/criticalFlows';
@@ -234,13 +234,16 @@ export function CashRegisterModule({ mode = 'cash' }: { mode?: 'cash' | 'reports
         : 'session');
   const activeSession = register.sessions.find((session) => session.id === register.activeSessionId) ?? null;
   const stockTransactionRef = useRef(false);
-  const commitSessionClose = async (nextRegister: CashRegisterData) => {
+  const commitSessionChange = async (nextRegister: CashRegisterData) => {
     if (supabase && user && !user.isDemo) {
       if (JSON.stringify(registerSnapshot.value) !== JSON.stringify(register)) {
         throw new Error('Aguarde a gravação do caixa e tente novamente.');
       }
-      await commitCashSessionClose(establishmentId, registerSnapshot, nextRegister);
-      syncPersistentState(registerSnapshot.key, nextRegister);
+      const result = await commitCashSessionChange(establishmentId, registerSnapshot, nextRegister);
+      syncPersistentState(registerSnapshot.key, result.register);
+      if (!result.confirmed) {
+        throw new Error('Operação não confirmada. O caixa foi atualizado. Confira a sessão e os valores antes de tentar novamente.');
+      }
     } else {
       setRegister(nextRegister);
     }
@@ -480,7 +483,7 @@ export function CashRegisterModule({ mode = 'cash' }: { mode?: 'cash' | 'reports
         </TabsContent>}
         {(canViewSales || canViewReports) && <TabsContent value="history" className="mt-4"><AuditHistory events={register.auditEvents ?? []} /></TabsContent>}
         {canViewSessions && <TabsContent value="session" className="mt-4">
-          <CashSessionTab establishmentId={establishmentId} register={register} setRegister={setRegister} activeSession={activeSession} user={user} orders={orders} commands={commands} checkLocalOrders={!supabase || !user || Boolean(user.isDemo)} onClose={commitSessionClose} />
+          <CashSessionTab key={register.activeSessionId ?? 'closed'} establishmentId={establishmentId} register={register} activeSession={activeSession} user={user} orders={orders} commands={commands} checkLocalOrders={!supabase || !user || Boolean(user.isDemo)} onPersist={commitSessionChange} />
         </TabsContent>}
       </Tabs>
     </div>
@@ -1446,25 +1449,26 @@ function ReportsTab({ establishmentName, modules, sales, movements, expenses, au
 }
 
 function CashSessionTab({
-  establishmentId, register, setRegister, activeSession, user, orders, commands, checkLocalOrders, onClose,
+  establishmentId, register, activeSession, user, orders, commands, checkLocalOrders, onPersist,
 }: {
   establishmentId: string;
   register: CashRegisterData;
-  setRegister: Dispatch<SetStateAction<CashRegisterData>>;
   activeSession: CashSession | null;
   user: ReturnType<typeof useAuth>['user'];
   orders: MenuOrder[];
   commands: Command[];
   checkLocalOrders: boolean;
-  onClose: (register: CashRegisterData) => Promise<void>;
+  onPersist: (register: CashRegisterData) => Promise<void>;
 }) {
   const [openingAmount, setOpeningAmount] = useState('');
   const [countedAmount, setCountedAmount] = useState('');
-  const [closing, setClosing] = useState(false);
-  const closingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const expected = activeSession ? calculateExpectedCash(activeSession, register.sales, register.movements) : 0;
-  const open = () => {
-    const value = Number(openingAmount) || 0;
+  const open = async () => {
+    if (activeSession || savingRef.current) return;
+    const value = Number(openingAmount);
+    if (!Number.isFinite(value)) { toast.error('Informe um saldo inicial válido'); return; }
     if (value < 0) { toast.error('O saldo inicial não pode ser negativo'); return; }
     const session: CashSession = { id: createId(), establishmentId, openedAt: new Date().toISOString(), openingAmount: Math.round(value * 100) / 100 };
     const event = createAuditEvent(user, {
@@ -1474,11 +1478,21 @@ function CashSessionTab({
       occurredAt: session.openedAt,
       summary: `Caixa aberto com saldo inicial de ${money(session.openingAmount)}.`,
     });
-    setRegister((current) => appendAuditEvent({ ...current, activeSessionId: session.id, sessions: [...current.sessions, session] }, event));
-    setOpeningAmount(''); toast.success('Caixa aberto');
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      await onPersist(appendAuditEvent({ ...register, activeSessionId: session.id, sessions: [...register.sessions, session] }, event));
+      setOpeningAmount('');
+      toast.success('Caixa aberto');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Não foi possível abrir o caixa.');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
   const close = async () => {
-    if (!activeSession || closingRef.current) return;
+    if (!activeSession || savingRef.current) return;
 
     const unfinishedDeliveryOrders = orders.filter((order) => {
       const status = order.deliveryStatus ?? (order.status === 'paid' ? 'finalized' : 'production');
@@ -1509,10 +1523,10 @@ function CashSessionTab({
       occurredAt: closedAt,
       summary: `Caixa fechado. Esperado: ${money(expected)}; contado: ${money(counted)}; diferença: ${money(counted - expected)}.`,
     });
-    closingRef.current = true;
-    setClosing(true);
+    savingRef.current = true;
+    setSaving(true);
     try {
-      await onClose(appendAuditEvent({
+      await onPersist(appendAuditEvent({
         ...register,
         activeSessionId: null,
         sessions: register.sessions.map((session) => session.id === activeSession.id
@@ -1524,8 +1538,8 @@ function CashSessionTab({
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Não foi possível fechar o caixa.');
     } finally {
-      closingRef.current = false;
-      setClosing(false);
+      savingRef.current = false;
+      setSaving(false);
     }
   };
   const closedSessions = [...register.sessions].filter((session) => session.closedAt).reverse();
@@ -1536,13 +1550,13 @@ function CashSessionTab({
       <Card className="space-y-4 p-5">
         <div className="flex items-center gap-2"><div className={`flex h-9 w-9 items-center justify-center rounded-md ${activeSession ? 'bg-emerald-100 text-emerald-700' : 'bg-muted text-muted-foreground'}`}>{activeSession ? <UnlockKeyhole className="h-4 w-4" /> : <LockKeyhole className="h-4 w-4" />}</div><div><h2 className="font-semibold">{activeSession ? 'Sessão aberta' : 'Caixa fechado'}</h2><p className="text-xs text-muted-foreground">{activeSession ? `Desde ${new Date(activeSession.openedAt).toLocaleString('pt-BR')}` : 'Abra uma sessão para começar a vender.'}</p></div></div>
         {!activeSession ? <>
-          <label className="block space-y-1 text-sm font-medium">Saldo inicial (R$)<CurrencyInput value={Number(openingAmount) || 0} onValueChange={(value) => setOpeningAmount(value === null ? '' : String(value))} /></label>
-          <Button type="button" onClick={open}><UnlockKeyhole className="mr-2 h-4 w-4" />Abrir caixa</Button>
+          <label className="block space-y-1 text-sm font-medium">Saldo inicial (R$)<CurrencyInput disabled={saving} value={Number(openingAmount) || 0} onValueChange={(value) => setOpeningAmount(value === null ? '' : String(value))} /></label>
+          <Button type="button" disabled={saving} onClick={() => void open()}><UnlockKeyhole className="mr-2 h-4 w-4" />{saving ? 'Abrindo...' : 'Abrir caixa'}</Button>
         </> : <>
           <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Saldo esperado em dinheiro</p><p className="text-xl font-bold">{money(expected)}</p></div>
-          <label className="block space-y-1 text-sm font-medium">Valor contado (R$)<CurrencyInput value={Number(countedAmount) || 0} onValueChange={(value) => setCountedAmount(value === null ? '' : String(value))} /></label>
+          <label className="block space-y-1 text-sm font-medium">Valor contado (R$)<CurrencyInput disabled={saving} value={countedAmount === '' ? null : Number(countedAmount)} onValueChange={(value) => setCountedAmount(value === null ? '' : String(value))} /></label>
           {countedAmount !== '' && <p className="text-sm text-muted-foreground">Diferença: <strong className={Number(countedAmount) === expected ? 'text-emerald-700' : 'text-amber-700'}>{money(Number(countedAmount) - expected)}</strong></p>}
-          <Button type="button" variant="destructive" disabled={closing} onClick={() => void close()}><LockKeyhole className="mr-2 h-4 w-4" />{closing ? 'Fechando...' : 'Fechar caixa'}</Button>
+          <Button type="button" variant="destructive" disabled={saving} onClick={() => void close()}><LockKeyhole className="mr-2 h-4 w-4" />{saving ? 'Fechando...' : 'Fechar caixa'}</Button>
         </>}
       </Card>
       <Card className="p-5">

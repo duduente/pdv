@@ -10,7 +10,7 @@ import type { AtomicRecordOperation } from '@/lib/atomicEmployeeRecords';
 
 const fixtures = vi.hoisted(() => ({
   commit: vi.fn<(tenant: string, operations: AtomicRecordOperation[]) => Promise<void>>().mockResolvedValue(undefined),
-  close: vi.fn().mockResolvedValue(undefined),
+  persistSession: vi.fn(),
   sync: vi.fn(),
   values: {} as Record<string, unknown>,
   setters: {} as Record<string, (value: unknown) => void>,
@@ -42,7 +42,7 @@ vi.mock('@/lib/supabase', () => ({ supabase: {
     maybeSingle: async () => ({ data: { value: fixtures.values[key] ?? [] }, error: null }),
   }) }) }),
 } }));
-vi.mock('@/lib/atomicEmployeeRecords', () => ({ commitEmployeeRecords: fixtures.commit, commitCashSessionClose: fixtures.close }));
+vi.mock('@/lib/atomicEmployeeRecords', () => ({ commitEmployeeRecords: fixtures.commit, commitCashSessionChange: fixtures.persistSession }));
 vi.mock('recharts', async (importOriginal) => ({
   ...await importOriginal<typeof import('recharts')>(),
   ResponsiveContainer: () => null,
@@ -72,7 +72,7 @@ afterEach(() => {
   fixtures.isDemo = false;
   fixtures.setters = {};
   fixtures.commit.mockReset().mockResolvedValue(undefined);
-  fixtures.close.mockReset().mockResolvedValue(undefined);
+  fixtures.persistSession.mockReset();
   fixtures.sync.mockClear();
   vi.restoreAllMocks();
 });
@@ -229,8 +229,38 @@ it.each([
   await click(container, 'Fechar caixa');
   expect(error).toHaveBeenCalledWith(expect.stringContaining(expected));
   expect(fixtures.commit).not.toHaveBeenCalled();
-  expect(fixtures.close).not.toHaveBeenCalled();
+  expect(fixtures.persistSession).not.toHaveBeenCalled();
   expect(container.textContent).toContain('Sessão aberta');
+  await cleanup();
+});
+
+it.each([false, true])('waits for opening and ignores a second click (failure: %s)', async (reject) => {
+  fixtures.values = { 'cash-register:store': { activeSessionId: null, sessions: [], sales: [], movements: [] } };
+  const success = vi.spyOn(toast, 'success');
+  const error = vi.spyOn(toast, 'error');
+  let finish!: () => void;
+  fixtures.persistSession.mockImplementationOnce(async (_tenant, _snapshot, register) => {
+    await new Promise<void>((resolve) => { finish = resolve; });
+    if (reject) throw new Error('Falha ao abrir');
+    return { register, confirmed: true };
+  });
+  const { container, cleanup } = await renderCash();
+  await selectReportTab(container, 'Abertura e fechamento');
+  const button = [...container.querySelectorAll('button')].find((entry) => entry.textContent === 'Abrir caixa');
+  await act(async () => { button?.click(); button?.click(); });
+  expect(fixtures.persistSession).toHaveBeenCalledOnce();
+  expect(success).not.toHaveBeenCalled();
+  expect(fixtures.sync).not.toHaveBeenCalled();
+  await act(async () => { finish(); });
+  if (reject) {
+    expect(error).toHaveBeenCalledWith('Falha ao abrir');
+    expect(success).not.toHaveBeenCalled();
+  } else {
+    expect(success).toHaveBeenCalledWith('Caixa aberto');
+    expect(fixtures.sync).toHaveBeenCalledWith('cash-register:store', expect.objectContaining({
+      auditEvents: [expect.objectContaining({ action: 'opened' })],
+    }));
+  }
   await cleanup();
 });
 
@@ -242,7 +272,8 @@ it.each([false, true])('saves closing only after the server confirms it (server 
   };
   const error = vi.spyOn(toast, 'error');
   const success = vi.spyOn(toast, 'success');
-  if (reject) fixtures.close.mockRejectedValueOnce(new Error('Há pedidos abertos no servidor.'));
+  if (reject) fixtures.persistSession.mockRejectedValueOnce(new Error('Há pedidos abertos no servidor.'));
+  else fixtures.persistSession.mockImplementationOnce(async (_tenant, _snapshot, register) => ({ register, confirmed: true }));
   const { container, cleanup } = await renderCash();
   await selectReportTab(container, 'Abertura e fechamento');
   const input = [...container.querySelectorAll('label')].find((label) => label.textContent?.includes('Valor contado'))?.querySelector('input');
@@ -251,15 +282,16 @@ it.each([false, true])('saves closing only after the server confirms it (server 
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, '100');
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  await click(container, 'Fechar caixa');
-  expect(fixtures.close).toHaveBeenCalledOnce();
+  const closeButton = [...container.querySelectorAll('button')].find((entry) => entry.textContent === 'Fechar caixa');
+  await act(async () => { closeButton?.click(); closeButton?.click(); });
+  expect(fixtures.persistSession).toHaveBeenCalledOnce();
   if (reject) {
     expect(error).toHaveBeenCalledWith('Há pedidos abertos no servidor.');
     expect(success).not.toHaveBeenCalled();
     expect(fixtures.sync).not.toHaveBeenCalled();
     expect(container.textContent).toContain('Sessão aberta');
   } else {
-    expect(fixtures.close.mock.calls[0][2]).toMatchObject({ activeSessionId: null, sessions: [{ countedCash: 1 }] });
+    expect(fixtures.persistSession.mock.calls[0][2]).toMatchObject({ activeSessionId: null, sessions: [{ countedCash: 1 }] });
     expect(fixtures.sync).toHaveBeenCalledOnce();
     expect(success).toHaveBeenCalledWith('Caixa fechado e fechamento registrado');
   }
@@ -283,7 +315,7 @@ it('allows local closing when orders are completed or cancelled and commands are
   });
   await click(container, 'Fechar caixa');
   expect(container.textContent).toContain('Caixa fechado');
-  expect(fixtures.close).not.toHaveBeenCalled();
+  expect(fixtures.persistSession).not.toHaveBeenCalled();
   await cleanup();
 });
 

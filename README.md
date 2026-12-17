@@ -12,6 +12,16 @@ O relatório do Caixa e o Excel descontam o CMV conhecido e as despesas operacio
 
 Em ambientes Supabase, aplique as migrations pendentes para ativar as permissões de registro de despesas.
 
+## Abertura e fechamento de caixa
+
+Em ambientes Supabase, aplique `20261215000000_cash_session_settlement.sql` após as migrations anteriores e publique o frontend na mesma janela de atualização. A assinatura de `close_cash_session` mudou. Recarregue os terminais antes de retomar os fechamentos.
+
+O banco calcula o saldo esperado com o fundo inicial, os recebimentos em dinheiro, os suprimentos e as sangrias da sessão. Em pagamentos divididos, entra apenas a parte em dinheiro. Vendas e movimentações canceladas ficam fora. A diferença é o valor contado menos o esperado. O banco registra a sessão encerrada e o evento de auditoria na mesma transação.
+
+Se a resposta se perder, o aplicativo consulta a sessão e o identificador da tentativa. Se a operação continuar sem confirmação, recarregue o caixa e confira o histórico antes de repetir a contagem.
+
+Para testar, use um PostgreSQL descartável com um banco vazio chamado `cash_close_test`. Execute `psql -X -v ON_ERROR_STOP=1 -d cash_close_test -f supabase/tests/cash_close_open_orders.sql` e depois `bash supabase/tests/cash_close_concurrency.sh` na mesma instância. Esses testes criam dados fictícios e alteram os registros da loja de teste.
+
 ## Categorias de estoque
 
 Ao cadastrar produtos, escolha uma categoria existente ou crie uma nova. Nomes novos são aparados e comparados sem diferenciar maiúsculas/minúsculas ou acentos para reutilizar categorias existentes; produtos sem categoria ficam em **Geral**.

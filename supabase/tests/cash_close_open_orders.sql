@@ -11,7 +11,7 @@ create table public.tenant_records (
   updated_at timestamptz not null default now()
 );
 insert into public.tenant_records (tenant_id, storage_key, value) values
-  ('a', 'cash-register:a', '{"activeSessionId":"s","sessions":[{"id":"s"}],"sales":[],"movements":[]}'),
+  ('a', 'cash-register:a', '{"activeSessionId":"s","sessions":[{"id":"s","openingAmount":50}],"sales":[],"movements":[]}'),
   ('a', 'menu-orders:a', '[{"status":"pending","deliveryStatus":"production"}]'),
   ('a', 'commands:a', '[{"status":"open"}]'),
   ('b', 'menu-orders:b', '[{"status":"pending"}]');
@@ -22,6 +22,11 @@ grant select, update on public.tenant_records to authenticated;
 create function public.has_store_permission(text, text) returns boolean language sql stable as $$ select false $$;
 \ir ../migrations/20261112020000_atomic_employee_records.sql
 \ir ../migrations/20261204060000_prevent_cash_close_with_open_orders.sql
+
+create schema auth;
+grant usage on schema auth to authenticated;
+create function auth.uid() returns uuid language sql as $$ select '11111111-1111-1111-1111-111111111111'::uuid $$;
+\ir ../migrations/20261215000000_cash_session_settlement.sql
 
 set role authenticated;
 do $$
@@ -40,7 +45,7 @@ begin
   exception when check_violation then null;
   end;
   begin
-    perform public.close_cash_session('a', register_value, jsonb_set(register_value, '{activeSessionId}', 'null'));
+    perform public.close_cash_session('a', register_value, 60, 'close-a', 'Ana');
     raise exception 'Cash closing RPC ignored hidden open orders';
   exception when check_violation then null;
   end;
@@ -90,14 +95,58 @@ begin
   perform set_config('app.atomic_employee_write', '0', true);
 end $$;
 
+do $$ begin
+  perform set_config('app.atomic_employee_write', '1', true);
+  update public.tenant_records set value = value || '{
+    "sales":[
+      {"sessionId":"s","paymentMethod":"dinheiro","total":10},
+      {"sessionId":"s","paymentMethod":"dinheiro","total":50,"paymentSplits":[{"method":"dinheiro","amount":12.35},{"method":"pix","amount":37.65}]},
+      {"sessionId":"s","paymentMethod":"dinheiro","total":80,"status":"cancelled"},
+      {"sessionId":"other","paymentMethod":"dinheiro","total":100}
+    ],
+    "movements":[
+      {"sessionId":"s","type":"supply","amount":5},
+      {"sessionId":"s","type":"withdrawal","amount":15},
+      {"sessionId":"s","type":"withdrawal","amount":40,"cancelledAt":"2026-01-01"}
+    ],"auditEvents":[{"id":"open"}]
+  }'::jsonb where storage_key = 'cash-register:a';
+end $$;
 set role authenticated;
 do $$
-declare register_value jsonb;
+declare register_value jsonb; result jsonb;
 begin
   select value into register_value from public.tenant_records where storage_key = 'cash-register:a';
-  perform public.close_cash_session('a', register_value, jsonb_set(register_value, '{activeSessionId}', 'null'));
-  if (select value ->> 'activeSessionId' from public.tenant_records where storage_key = 'cash-register:a') is not null then
-    raise exception 'Cash should have closed';
-  end if;
+  begin
+    perform public.commit_employee_records('a', jsonb_build_array(jsonb_build_object(
+      'key','cash-register:a','exists',true,'expected',register_value,'write',true,
+      'value',jsonb_set(register_value, '{activeSessionId}', 'null'))));
+    raise exception 'Incomplete close accepted';
+  exception when check_violation then null;
+  end;
+  begin
+    perform public.close_cash_session('a', register_value, -1, 'bad', 'Ana');
+    raise exception 'Negative count accepted';
+  exception when invalid_parameter_value then null;
+  end;
+  begin
+    perform public.close_cash_session('a', register_value, 60, null, 'Ana');
+    raise exception 'Missing audit ID accepted';
+  exception when check_violation then null;
+  end;
+  result := public.close_cash_session('a', register_value, 60, 'close-a', 'Ana');
+  if not (result @> '{"activeSessionId":null,"sessions":[{"id":"s","expectedCash":62.35,"countedCash":60,"difference":-2.35}],
+    "auditEvents":[{"id":"open"},{"id":"close-a","action":"closed","actorName":"Ana","entityId":"s"}]}')
+    or result -> 'movements' is distinct from register_value -> 'movements'
+    or result -> 'sales' is distinct from register_value -> 'sales'
+    or result #>> '{auditEvents,1,actorId}' is distinct from auth.uid()::text
+    or result #>> '{sessions,0,closedAt}' is null
+    or result #>> '{sessions,0,closedAt}' is distinct from result #>> '{auditEvents,1,occurredAt}'
+    or result is distinct from (select value from public.tenant_records where storage_key='cash-register:a')
+  then raise exception 'Incorrect settlement: %', result; end if;
+  begin
+    perform public.close_cash_session('a', register_value, 60, 'second', 'Ana');
+    raise exception 'Duplicate close accepted';
+  exception when serialization_failure then null;
+  end;
 end $$;
 reset role;
