@@ -4,7 +4,11 @@
 
 ## Relatórios de lucro
 
-Cadastre o custo unitário no Estoque ou nos itens do Cardápio. O custo é copiado para cada venda no momento do pagamento, preservando a margem histórica quando o custo cadastrado mudar. Despesas podem ser lançadas em Frente de Caixa → Movimentações e extratos; despesas em dinheiro também saem do saldo esperado do caixa. Os relatórios por período exibem lucro e margem estimados e avisam quando há vendas sem custo cadastrado. Vendas antigas sem custo permanecem incompletas; o cálculo não inclui impostos, tarifas de pagamento ou folha.
+Cadastre o custo unitário no Estoque ou no Cardápio. O PDV grava o custo na confirmação do pagamento, inclusive em comandas, delivery e retirada. Alterações posteriores no cadastro não recalculam vendas antigas. O custo do cardápio é informado por item, sem somar os ingredientes da ficha técnica. Serviços de agendamento têm CMV zero. Em lançamentos manuais, marque **Serviço ou item sem CMV** quando o custo não se aplica. Caso contrário, a linha sem custo deixa a estimativa parcial.
+
+Registre cada pagamento uma única vez, no Caixa ou em Finanças. Marque **Compra de estoque** ao registrar mercadorias. O pagamento reduz o saldo, e o custo entra no resultado conforme os itens são vendidos. Uma compra de R$ 40 vendida por R$ 100, sem outras despesas, gera resultado de R$ 60. Lançamentos antigos sem classificação continuam como despesas operacionais. Revise as contas antigas antes de comparar períodos.
+
+O relatório do Caixa e o Excel descontam o CMV conhecido e as despesas operacionais do caixa. Finanças inclui também as contas operacionais pagas da loja e as cobranças Kito pagas. O saldo considera todas as saídas pagas, sem descontar o CMV novamente. No Excel, vendas e despesas canceladas têm efeito financeiro zero e mantêm o valor original em coluna separada.
 
 Em ambientes Supabase, aplique as migrations pendentes para ativar as permissões de registro de despesas.
 

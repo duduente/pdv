@@ -11,6 +11,7 @@ import { useAuth } from '@/auth/AuthContext';
 import { hasStorePermission } from '@/auth/permissions';
 import { PERSISTENT_STATE_ERROR_EVENT, syncPersistentState, usePersistentState } from '@/hooks/usePersistentState';
 import { commitCashSessionClose, commitEmployeeRecords, type AtomicRecordOperation } from '@/lib/atomicEmployeeRecords';
+import { paymentMenu } from '@/lib/paymentMenu';
 import { supabase } from '@/lib/supabase';
 import { calculateExpectedCash, calculateProfitSummary, closeCashSession, getPeriodRange, isDateInReportPeriod, type ReportPeriod } from '@/lib/criticalFlows';
 import { applySaleInventory, attachMenuRecipeSnapshots, describeIngredientShortages, reverseSaleInventory } from '@/lib/menuInventory';
@@ -117,7 +118,7 @@ function reportChartData(period: Period, referenceDate: string, sales: CashSale[
     if (bucket) bucket.sales += sale.total;
   }
   for (const expense of expenses) {
-    if (expense.cancelledAt) continue;
+    if (expense.cancelledAt || expense.inventoryPurchase) continue;
     const key = keyForDate(expense.createdAt);
     const bucket = key ? dataByKey.get(key) : undefined;
     if (bucket) bucket.expenses += expense.amount;
@@ -192,7 +193,7 @@ export function CashRegisterModule({ mode = 'cash' }: { mode?: 'cash' | 'reports
     { readOnly: !canViewSales },
   );
   const [inventoryMovements, setInventoryMovements, movementsLoaded, movementsSnapshot] = usePersistentState<InventoryMovement[]>(`inventory-movements:${establishmentId}`, [], { readOnly: !canViewSales });
-  const [menuItems] = usePersistentState<MenuItem[]>(
+  const [menuItems, , menuLoaded] = usePersistentState<MenuItem[]>(
     `menu-items:${establishmentId}`,
     selectedEstablishment?.modules.cardapio && selectedEstablishment.slug === 'burger-house' ? initialMenuItems : [],
     { readOnly: true },
@@ -456,7 +457,7 @@ export function CashRegisterModule({ mode = 'cash' }: { mode?: 'cash' | 'reports
           {canViewSessions && <TabsTrigger value="session">Abertura e fechamento</TabsTrigger>}
         </TabsList>
         {canViewSales && <TabsContent value="sales" className="mt-4">
-          <SalesTab
+          {!menuLoaded && selectedEstablishment.modules.cardapio ? <p>Carregando cardápio...</p> : <SalesTab
             establishmentId={establishmentId}
             user={user}
             modules={selectedEstablishment.modules}
@@ -472,7 +473,7 @@ export function CashRegisterModule({ mode = 'cash' }: { mode?: 'cash' | 'reports
             register={register}
             employeeRoster={selectedEstablishment.modules.employees ? employeeRoster : []}
             employeeRosterLoaded={!selectedEstablishment.modules.employees || (employeeRosterLoaded && !rosterError)}
-          />
+          />}
         </TabsContent>}
         {canViewMovements && <TabsContent value="movements" className="mt-4">
           <MovementsTab establishmentId={establishmentId} session={activeSession} register={register} setRegister={setRegister} user={user} />
@@ -591,6 +592,7 @@ function SalesTab({
   const [selectedProfessional, setSelectedProfessional] = useState('');
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('');
   const [manualName, setManualName] = useState('');
+  const [noCost, setNoCost] = useState(false);
   const [manualPrice, setManualPrice] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('dinheiro');
   const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
@@ -617,9 +619,9 @@ function SalesTab({
   const openCommands = commands.filter((command) => command.establishmentId === establishmentId && command.status === 'open' && !paidCommandIds.has(command.id));
   const selectedCommand = openCommands.find((command) => command.id === selectedCommandId);
   const catalog: SaleItem[] = origin === 'produto_estoque'
-    ? products.map((product) => ({ productId: product.id, name: product.name, price: product.price, unitCost: product.unitCost, quantity: 1 }))
+    ? products.map((product) => ({ productId: product.id, name: product.name, price: product.price, quantity: 1 }))
     : origin === 'cardapio'
-      ? menuItems.map((item) => ({ productId: `menu:${item.id}`, name: item.name, price: item.price, unitCost: item.unitCost, quantity: 1 }))
+      ? menuItems.map((item) => ({ productId: `menu:${item.id}`, name: item.name, price: item.price, quantity: 1 }))
       : origin === 'agendamento'
         ? [
             ...services.map((service) => ({ productId: `service:${service.id}`, name: service.name, price: service.price, quantity: 1 })),
@@ -698,19 +700,14 @@ function SalesTab({
     setSelectedCommandId(command.id);
     setCommandVersion(JSON.stringify(command));
     setIncludeServiceCharge(false);
-    setCart(command.items.map((item) => ({
-      ...item,
-      unitCost: item.unitCost ?? (item.productId.startsWith('menu:')
-        ? menuItems.find((menuItem) => `menu:${menuItem.id}` === item.productId)?.unitCost
-        : undefined),
-    })));
+    setCart(command.items.map((item) => ({ ...item })));
   };
 
   const addOrderToCart = (order: MenuOrder) => {
     if (cart.some((item) => item.sourceRecordId === order.id)) { toast.error('Este pedido já está na venda atual'); return; }
     const orderItems = order.items.map((item, index) => ({
       ...item,
-      unitCost: item.unitCost ?? menuItems.find((menuItem) => menuItem.id === item.productId)?.unitCost,
+      menuItemId: item.productId,
       productId: `order:${order.id}:${index}:${item.productId}`,
       sourceRecordId: order.id,
     }));
@@ -723,8 +720,9 @@ function SalesTab({
     if (!manualName.trim() || !Number.isFinite(price) || price <= 0) {
       toast.error('Informe a descrição e um valor maior que zero'); return;
     }
-    addItem({ productId: createId(), name: manualName.trim(), price: Math.round(price * 100) / 100, quantity: 1 });
+    addItem({ productId: createId(), name: manualName.trim(), ...(noCost && { unitCost: 0 }), price: Math.round(price * 100) / 100, quantity: 1 });
     setManualName(''); setManualPrice('');
+    setNoCost(false);
   };
 
   const checkout = () => {
@@ -802,14 +800,25 @@ function SalesTab({
       toast.error('Um dos agendamentos mudou ou já foi cobrado. Adicione-o novamente.');
       return false;
     }
+    let currentMenu: MenuItem[] = [];
+    try {
+      if (origin === 'cardapio' || origin === 'comanda') {
+        currentMenu = await paymentMenu(establishmentId, menuItems, !user || Boolean(user.isDemo));
+      }
+    } catch {
+      toast.error('Não foi possível atualizar o cardápio. Tente confirmar o pagamento novamente.');
+      return false;
+    }
     const sale: CashSale = {
       id: createId(), establishmentId, sessionId: session.id, createdAt: new Date().toISOString(),
       ...attribution,
       items: attachMenuRecipeSnapshots(
-        origin === 'agendamento'
-          ? cart.map((item) => ({ ...item, professional: serviceProfessional }))
-          : cart.map((item) => ({ ...item })),
-        origin === 'produto_estoque' ? [] : menuItems,
+        cart.map((item) => {
+          if (origin === 'agendamento') return { ...item, professional: serviceProfessional, unitCost: 0 };
+          if (origin === 'produto_estoque') return { ...item, unitCost: products.find((p) => p.id === item.productId)?.unitCost };
+          return item;
+        }),
+        currentMenu,
       ),
       total, subtotal, serviceCharge, origin,
       sourceRecordId: origin === 'comanda' ? selectedCommand?.id : cart.length === 1 ? cart[0].sourceRecordId : undefined,
@@ -896,6 +905,10 @@ function SalesTab({
               <Input value={manualName} onChange={(event) => setManualName(event.target.value)} placeholder="Descrição do item ou serviço" />
               <CurrencyInput value={Number(manualPrice) || 0} onValueChange={(value) => setManualPrice(value === null ? '' : String(value))} placeholder="Valor (R$)" />
               <Button type="button" onClick={addManualItem}><Plus className="mr-1 h-4 w-4" />Adicionar</Button>
+              <label className="flex items-center gap-2 text-sm sm:col-span-3">
+                <input type="checkbox" checked={noCost} onChange={(event) => setNoCost(event.target.checked)} />
+                Serviço ou item sem CMV (custo zero)
+              </label>
             </div>
           ) : (
             <>
@@ -1021,6 +1034,7 @@ function MovementsTab({
   const [type, setType] = useState<CashMovement['type'] | 'expense'>('supply');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
+  const [inventoryPurchase, setInventoryPurchase] = useState(false);
   const [category, setCategory] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pix');
   const addMovement = () => {
@@ -1040,6 +1054,7 @@ function MovementsTab({
         createdAt,
         description: note.trim(),
         category: category.trim(),
+        inventoryPurchase,
         amount: roundedAmount,
         paymentMethod,
         recordedBy: user?.displayName || user?.username || 'Usuário desconhecido',
@@ -1071,6 +1086,7 @@ function MovementsTab({
       setAmount('');
       setNote('');
       setCategory('');
+      setInventoryPurchase(false);
       toast.success('Despesa registrada');
       return;
     }
@@ -1146,6 +1162,10 @@ function MovementsTab({
         <label className="block space-y-1 text-sm font-medium">Valor (R$)<CurrencyInput value={Number(amount) || 0} onValueChange={(value) => setAmount(value === null ? '' : String(value))} /></label>
         <label className="block space-y-1 text-sm font-medium">{type === 'expense' ? 'Descrição' : 'Motivo'}<Input value={note} onChange={(event) => setNote(event.target.value)} placeholder={type === 'expense' ? 'Ex.: conta de energia' : 'Ex.: reforço de troco'} /></label>
         {type === 'expense' && <>
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <input type="checkbox" checked={inventoryPurchase} onChange={(event) => setInventoryPurchase(event.target.checked)} />
+            Compra de estoque (saída de caixa, custo reconhecido na venda)
+          </label>
           <label className="block space-y-1 text-sm font-medium">Categoria<Input value={category} onChange={(event) => setCategory(event.target.value)} placeholder="Ex.: aluguel, insumos, energia" /></label>
           <label className="block space-y-1 text-sm font-medium">Forma de pagamento<select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value as PaymentMethod)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">{paymentMethodOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
           <p className="text-xs text-muted-foreground">Despesas pagas em dinheiro também serão lançadas como saída no caixa.</p>
@@ -1158,7 +1178,7 @@ function MovementsTab({
           <h2 className="mb-3 font-semibold">Despesas</h2>
           {expenses.length ? <div className="divide-y">{expensesPage.pageItems.map((expense) => (
             <div key={expense.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-              <div><p className="font-medium">{expense.description}</p><p className="text-xs text-muted-foreground">{expense.category} · {PAYMENT_METHODS.find((option) => option.value === expense.paymentMethod)?.label} · {new Date(expense.createdAt).toLocaleString('pt-BR')} · {expense.recordedBy}</p>{expense.cancelledAt && <p className="text-xs text-destructive">Cancelada · Motivo: {expense.cancellationReason}</p>}</div>
+              <div><p className="font-medium">{expense.description}</p><p className="text-xs text-muted-foreground">{expense.inventoryPurchase && 'Compra de estoque · '}{expense.category} · {PAYMENT_METHODS.find((option) => option.value === expense.paymentMethod)?.label} · {new Date(expense.createdAt).toLocaleString('pt-BR')} · {expense.recordedBy}</p>{expense.cancelledAt && <p className="text-xs text-destructive">Cancelada · Motivo: {expense.cancellationReason}</p>}</div>
               <div className="flex items-center gap-2"><span className="font-semibold">{money(expense.amount)}</span>{!expense.cancelledAt && <Button type="button" size="sm" variant="outline" onClick={() => cancelExpense(expense)}>Cancelar</Button>}</div>
             </div>
           ))}</div> : <p className="py-6 text-center text-sm text-muted-foreground">Nenhuma despesa registrada.</p>}
@@ -1292,7 +1312,7 @@ function ReportsTab({ establishmentName, modules, sales, movements, expenses, au
           Estimativa parcial: {profit.itemsWithoutCost} linha(s) de venda sem custo cadastrado. O cálculo não inclui impostos, taxas de pagamento ou folha.
         </p>
       )}
-        <p className="text-xs text-muted-foreground">Lucro e margem são estimativas: incluem custos cadastrados e despesas lançadas, mas não incluem impostos, tarifas de pagamento ou folha. Compras de mercadorias lançadas como despesa podem duplicar custos.</p>
+        <p className="text-xs text-muted-foreground">Lucro e margem são estimativas: incluem custos cadastrados e despesas lançadas, mas não incluem impostos, tarifas de pagamento ou folha. Compras marcadas como estoque não reduzem o lucro. Consulte Finanças para incluir também as contas pagas.</p>
       <Card className="p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h3 className="font-semibold">Vendas e despesas no período</h3>
@@ -1345,7 +1365,7 @@ function ReportsTab({ establishmentName, modules, sales, movements, expenses, au
         <h3 className="mb-3 font-semibold">Despesas do período</h3>
         {periodExpenses.length ? <div className="divide-y">{expensesPagination.pageItems.map((expense) => (
           <div key={expense.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-            <div><p className="font-medium">{expense.description}</p><p className="text-xs text-muted-foreground">{expense.category} · {new Date(expense.createdAt).toLocaleString('pt-BR')} · {expense.recordedBy}</p>{expense.cancelledAt && <p className="text-xs text-destructive">Cancelada · Motivo: {expense.cancellationReason}</p>}</div>
+            <div><p className="font-medium">{expense.description}</p><p className="text-xs text-muted-foreground">{expense.inventoryPurchase && 'Compra de estoque · '}{expense.category} · {new Date(expense.createdAt).toLocaleString('pt-BR')} · {expense.recordedBy}</p>{expense.cancelledAt && <p className="text-xs text-destructive">Cancelada · Motivo: {expense.cancellationReason}</p>}</div>
             <p className={`font-semibold ${expense.cancelledAt ? 'text-muted-foreground line-through' : ''}`}>{money(expense.amount)}</p>
           </div>
         ))}</div> : <p className="py-4 text-center text-sm text-muted-foreground">Nenhuma despesa neste período.</p>}
@@ -1362,7 +1382,7 @@ function ReportsTab({ establishmentName, modules, sales, movements, expenses, au
         <Metric icon={Receipt} label="CMV conhecido · delivery e retirada" value={money(deliveryProfit.knownProductCost)} />
         <Metric icon={TrendingUp} label="Resultado bruto estimado" value={money(deliveryProfit.estimatedProfit)} />
       </div>
-      <p className="text-sm text-muted-foreground">{deliveryProfit.itemsWithoutCost} linha(s) de delivery/retirada sem custo. O resultado bruto não inclui despesas, impostos ou custos de entrega; compras de mercadorias lançadas como despesas podem duplicar custos no resultado geral.</p>
+      <p className="text-sm text-muted-foreground">{deliveryProfit.itemsWithoutCost} linha(s) de delivery/retirada sem custo. O resultado bruto não inclui despesas, impostos ou custos de entrega.</p>
       <Card className="p-5">
         <h3 className="mb-3 font-semibold">Delivery por entregador</h3>
         {deliveryRows.length ? <div className="divide-y">

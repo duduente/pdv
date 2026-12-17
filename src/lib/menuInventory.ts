@@ -17,17 +17,17 @@ export function describeIngredientShortages(shortages: MenuInventoryResult['shor
 }
 
 function getMenuItemForSaleItem(item: SaleItem, menuItems: MenuItem[]) {
-  const menuItemId = item.productId.startsWith('menu:') ? item.productId.slice('menu:'.length) : item.productId;
+  const menuItemId = item.menuItemId ?? (item.productId.startsWith('menu:') ? item.productId.slice('menu:'.length) : item.productId);
   return menuItems.find((menuItem) => menuItem.id === menuItemId);
 }
 
 export function attachMenuRecipeSnapshots(items: SaleItem[], menuItems: MenuItem[]): SaleItem[] {
   return items.map((item) => {
     const menuItem = getMenuItemForSaleItem(item, menuItems);
+    const snapshot = { ...item, unitCost: menuItem ? menuItem.unitCost : item.unitCost };
     if (!menuItem?.ingredients?.length) {
-      const cleanItem = { ...item };
-      delete cleanItem.stockConsumptions;
-      return cleanItem;
+      delete snapshot.stockConsumptions;
+      return snapshot;
     }
 
     const ingredientQuantities = new Map<string, number>();
@@ -39,7 +39,7 @@ export function attachMenuRecipeSnapshots(items: SaleItem[], menuItems: MenuItem
     }
 
     return {
-      ...item,
+      ...snapshot,
       stockConsumptions: [...ingredientQuantities].map(([productId, quantity]) => ({ productId, quantity })),
     };
   });

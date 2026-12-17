@@ -58,7 +58,7 @@ export function calculateProfitSummary(sales: CashSale[], expenses: CashExpense[
   const itemsWithoutCost = completedSales.reduce((count, sale) => (
     count + sale.items.filter((item) => item.unitCost === undefined).length
   ), 0);
-  const activeExpenses = expenses.filter((expense) => !expense.cancelledAt);
+  const activeExpenses = expenses.filter((expense) => !expense.cancelledAt && !expense.inventoryPurchase);
   const expenseTotal = activeExpenses.reduce((sum, expense) => sum + expense.amount, 0);
   const estimatedProfit = revenue - knownProductCost - expenseTotal;
 

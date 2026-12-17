@@ -1,6 +1,7 @@
 import type { EmployeeRecords } from '@/lib/employeeSettlement';
 
 export interface FinanceBill {
+  inventoryPurchase?: boolean;
   id: string;
   description: string;
   amount: number;
@@ -181,6 +182,7 @@ export function ensureCurrentStoreRecurringBills(
       id: createId(),
       description: latest.description,
       amount: latest.amount,
+      inventoryPurchase: latest.inventoryPurchase,
       dueDate: getMonthDueDate(referenceDate.getFullYear(), referenceDate.getMonth(), recurrenceDay),
       boletoCode: '',
       paymentType: latest.paymentType,

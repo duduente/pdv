@@ -10,6 +10,18 @@ import {
 import { ensureAdminMonthlyBill, ensureNextAdminMonthlyBill } from './adminBilling';
 
 describe('finanças da loja', () => {
+  it('mantém a classificação de compra de estoque nas próximas parcelas', () => {
+    const bill: FinanceBill = {
+      id: 'stock', description: 'Reposição', amount: 40, dueDate: '2026-11-10',
+      recurringMonth: '2026-11', isRecurring: true, inventoryPurchase: true,
+      boletoCode: '', validUntil: '',
+    };
+    const updated = ensureCurrentStoreRecurringBills(
+      { ...EMPTY_STORE_FINANCES, bills: [bill] }, new Date(2026, 11, 1), () => 'next',
+    );
+    expect(updated.bills[1]).toMatchObject({ inventoryPurchase: true, recurringMonth: '2026-12' });
+  });
+
   it('creates the next monthly bill from the recurring bill details', () => {
     const finances = {
       ...EMPTY_STORE_FINANCES,

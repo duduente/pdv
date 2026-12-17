@@ -62,6 +62,9 @@ it('shows known CMV and the estimated result separately from cash balance', asyn
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   fixtures.tab = 'statement';
   fixtures.values = {
+    'store-finances:store': { recurring: { enabled: false }, bills: [
+      { id: 'stock', amount: 7, inventoryPurchase: true, paidAt: new Date().toISOString(), dueDate: '2026-11-09' },
+    ] },
     'cash-register:store': {
       activeSessionId: null, sessions: [], movements: [], expenses: [],
       sales: [{
@@ -78,11 +81,12 @@ it('shows known CMV and the estimated result separately from cash balance', asyn
   await act(async () => { root.render(<FinanceModule />); });
   const cardValue = (label: string) => [...container.querySelectorAll('p')]
     .find((item) => item.textContent === label)?.parentElement?.textContent;
-  expect(cardValue('Saldo do período · faturamento menos saídas')).toContain('20,00');
+  expect(cardValue('Saldo do período · faturamento menos saídas')).toContain('13,00');
+  expect(cardValue('Compras de estoque incluídas nas saídas')).toContain('7,00');
   expect(cardValue('CMV conhecido · todas as vendas')).toContain('7,00');
   expect(cardValue('CMV conhecido · delivery e retirada')).toContain('7,00');
-  expect(cardValue('Resultado estimado · saldo menos CMV')).toContain('13,00');
-  expect(container.textContent).toContain('pode contar esses custos duas vezes');
+  expect(cardValue('Resultado estimado')).toContain('13,00');
+  expect(container.textContent).toContain('Compras marcadas como estoque reduzem apenas o saldo');
   await act(async () => root.unmount());
   container.remove();
   fixtures.tab = 'kito';
@@ -112,7 +116,7 @@ it('hides delivery CMV when disabled without excluding historical sales from gen
   const cardValue = (label: string) => [...container.querySelectorAll('p')]
     .find((item) => item.textContent === label)?.parentElement?.textContent;
   expect(cardValue('CMV conhecido · todas as vendas')).toContain('7,00');
-  expect(cardValue('Resultado estimado · saldo menos CMV')).toContain('13,00');
+  expect(cardValue('Resultado estimado')).toContain('13,00');
   await act(async () => root.unmount());
   container.remove();
   fixtures.tab = 'kito';

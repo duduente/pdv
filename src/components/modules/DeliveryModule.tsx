@@ -5,6 +5,7 @@ import { useApp } from '@/store';
 import { formatCurrency, menuItems as initialMenuItems, products as initialProducts } from '@/mockData';
 import { PERSISTENT_STATE_ERROR_EVENT, syncPersistentState, usePersistentState } from '@/hooks/usePersistentState';
 import { commitEmployeeRecords, type AtomicRecordOperation } from '@/lib/atomicEmployeeRecords';
+import { paymentMenu } from '@/lib/paymentMenu';
 import { supabase } from '@/lib/supabase';
 import type {
   CashRegisterData, CashSale, DeliveryDriver, DeliverySettings, DeliveryStatus, InventoryMovement,
@@ -142,7 +143,7 @@ export function DeliveryModule() {
     return () => window.removeEventListener(PERSISTENT_STATE_ERROR_EVENT, handleError);
   }, [establishmentId]);
   const [settings] = usePersistentState<DeliverySettings>(`delivery-settings:${establishmentId}`, DEFAULT_SETTINGS);
-  const [menuItems] = usePersistentState<MenuItem[]>(
+  const [menuItems, , menuLoaded] = usePersistentState<MenuItem[]>(
     `menu-items:${establishmentId}`,
     selectedEstablishment?.slug === 'burger-house' ? initialMenuItems : [],
   );
@@ -166,6 +167,7 @@ export function DeliveryModule() {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('dinheiro');
   const [cart, setCart] = useState<SaleItem[]>([]);
   const [customName, setCustomName] = useState('');
+  const [noCost, setNoCost] = useState(false);
   const [customPrice, setCustomPrice] = useState(0);
   const seenOrderIds = useRef<Set<string> | null>(null);
   const latestOrders = useRef(orders);
@@ -346,7 +348,7 @@ export function DeliveryModule() {
   }, [orders, setOrders]);
 
   if (!selectedEstablishment) return null;
-  if (!registerLoaded || !ordersLoaded || !productsLoaded || !movementsLoaded) return <p>Carregando pedidos e caixa...</p>;
+  if (!menuLoaded || !registerLoaded || !ordersLoaded || !productsLoaded || !movementsLoaded) return <p>Carregando pedidos e caixa...</p>;
 
   const accentBorderStyle = getAccentBorderStyle(selectedEstablishment.theme.accentColor);
   const deliveryOrders = orders
@@ -374,10 +376,11 @@ export function DeliveryModule() {
       return;
     }
     setCart((current) => [...current, {
-      productId: createId(), name: customName.trim(), price: Math.round(customPrice * 100) / 100, quantity: 1,
+      productId: createId(), name: customName.trim(), ...(noCost && { unitCost: 0 }), price: Math.round(customPrice * 100) / 100, quantity: 1,
     }]);
     setCustomName('');
     setCustomPrice(0);
+    setNoCost(false);
   };
 
   const searchPostalCode = async (value: string) => {
@@ -514,6 +517,7 @@ export function DeliveryModule() {
     setCart([]);
     setCustomName('');
     setCustomPrice(0);
+    setNoCost(false);
     setNewOrderOpen(true);
   };
 
@@ -523,6 +527,7 @@ export function DeliveryModule() {
     setLookingUpPostalCode(false);
     setCustomName('');
     setCustomPrice(0);
+    setNoCost(false);
     setEditingOrderId(order.id);
     setOrderType(order.orderType ?? 'delivery');
     setCustomerName(order.customerName ?? '');
@@ -630,10 +635,16 @@ export function DeliveryModule() {
     const deliveryFeeValue = Math.max(0, order.deliveryFee ?? 0);
     const total = Math.round((order.total + deliveryFeeValue) * 100) / 100;
     const saleId = createId();
+    let currentMenu: MenuItem[] = [];
+    try {
+      currentMenu = await paymentMenu(establishmentId, menuItems, !user || Boolean(user.isDemo));
+    } catch {
+      toast.error('Não foi possível atualizar o cardápio. Tente confirmar o pagamento novamente.');
+      return false;
+    }
     const saleItems: SaleItem[] = attachMenuRecipeSnapshots([
       ...order.items.map((item) => ({
         ...item,
-        unitCost: item.unitCost ?? menuItems.find((menuItem) => menuItem.id === item.productId)?.unitCost,
         sourceRecordId: order.id,
       })),
       ...(deliveryFeeValue > 0 ? [{
@@ -644,7 +655,7 @@ export function DeliveryModule() {
         quantity: 1,
         sourceRecordId: order.id,
       }] : []),
-    ], menuItems);
+    ], currentMenu);
     const sale: CashSale = {
       id: saleId,
       establishmentId,
@@ -1001,6 +1012,10 @@ export function DeliveryModule() {
               <Input style={accentBorderStyle} value={customName} onChange={(event) => setCustomName(event.target.value)} placeholder="Outro item" />
               <CurrencyInput style={accentBorderStyle} value={customPrice} onValueChange={(value) => setCustomPrice(value ?? 0)} placeholder="Valor (R$)" />
               <Button type="button" variant="outline" onClick={addCustomItem}><Plus className="mr-1 h-4 w-4" />Adicionar</Button>
+              <label className="flex items-center gap-2 text-sm sm:col-span-3">
+                <input type="checkbox" checked={noCost} onChange={(event) => setNoCost(event.target.checked)} />
+                Serviço ou item sem CMV (custo zero)
+              </label>
             </div>}
             {cart.length > 0 && <div className="space-y-2 rounded-md border p-3" style={accentBorderStyle}>
               {cart.map((item) => (

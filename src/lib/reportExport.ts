@@ -86,7 +86,7 @@ export async function createFinancialReportWorkbook(data: FinancialReportExportD
     ['Lucro estimado', data.profit.estimatedProfit],
     ['Margem estimada (%)', data.profit.marginPercent],
     ['Linhas de venda sem custo', data.profit.itemsWithoutCost],
-    ['Observação', 'Estimativa parcial quando faltam custos; compras lançadas como despesas podem duplicar custos.'],
+    ['Observação', 'Estimativa parcial quando faltam custos. Compras marcadas como estoque afetam apenas o caixa. Contas de Finanças ficam fora deste relatório.'],
     ...(data.deliveryEnabled ? [
       ['CMV conhecido de delivery e retirada', deliveryProfit.knownProductCost],
       ['Linhas de delivery e retirada sem custo', deliveryProfit.itemsWithoutCost],
@@ -97,8 +97,8 @@ export async function createFinancialReportWorkbook(data: FinancialReportExportD
   if (data.deliveryEnabled) summary.getCell('B12').numFmt = '"R$" #,##0.00;[Red]-"R$" #,##0.00';
 
   const sales = workbook.addWorksheet('Vendas');
-  formatRows(sales, ['Data', 'ID', 'Origem', 'Itens', 'Quantidade de itens', 'Faturamento', 'Custo conhecido', 'Lucro bruto estimado', 'Itens sem custo cadastrado', 'Pagamento', 'Status', 'Motivo do estorno'], data.sales.map((sale) => {
-    const itemCost = sale.items.reduce((total, item) => total + (item.unitCost ?? 0) * item.quantity, 0);
+  formatRows(sales, ['Data', 'ID', 'Origem', 'Itens', 'Quantidade de itens', 'Faturamento', 'Custo conhecido', 'Lucro bruto estimado', 'Itens sem custo cadastrado', 'Pagamento', 'Status', 'Motivo do estorno', 'Valor original'], data.sales.map((sale) => {
+    const effective = calculateProfitSummary([sale], []);
     const itemsWithoutCost = sale.items
       .filter((item) => item.unitCost === undefined)
       .map((item) => `${item.quantity}x ${item.name}`)
@@ -109,29 +109,33 @@ export async function createFinancialReportWorkbook(data: FinancialReportExportD
       sale.origin,
       sale.items.map((item) => `${item.quantity}x ${item.name}`).join('; '),
       sale.items.reduce((total, item) => total + item.quantity, 0),
-      sale.total,
-      itemCost,
-      sale.total - itemCost,
-      itemsWithoutCost,
+      effective.revenue,
+      effective.knownProductCost,
+      effective.estimatedProfit,
+      effective.itemsWithoutCost ? itemsWithoutCost : '',
       formatPayment(sale) ?? '',
       sale.status === 'cancelled' ? 'Cancelada' : 'Concluída',
       sale.cancellationReason ?? '',
+      sale.total,
     ];
   }));
-  [6, 7, 8].forEach((column) => { sales.getColumn(column).numFmt = '"R$" #,##0.00;[Red]-"R$" #,##0.00'; });
+  [6, 7, 8, 13].forEach((column) => { sales.getColumn(column).numFmt = '"R$" #,##0.00;[Red]-"R$" #,##0.00'; });
 
   const expenses = workbook.addWorksheet('Despesas');
-  formatRows(expenses, ['Data', 'Descrição', 'Categoria', 'Valor', 'Pagamento', 'Registrado por', 'Status', 'Motivo do cancelamento'], data.expenses.map((expense) => [
+  formatRows(expenses, ['Data', 'Descrição', 'Categoria', 'Despesa operacional', 'Pagamento', 'Registrado por', 'Status', 'Motivo do cancelamento', 'Tipo', 'Saída efetiva', 'Valor original'], data.expenses.map((expense) => [
     new Date(expense.createdAt).toLocaleString('pt-BR'),
     expense.description,
     expense.category,
-    expense.amount,
+    expense.cancelledAt || expense.inventoryPurchase ? 0 : expense.amount,
     expense.paymentMethod,
     expense.recordedBy,
     expense.cancelledAt ? 'Cancelada' : 'Ativa',
     expense.cancellationReason ?? '',
+    expense.inventoryPurchase ? 'Compra de estoque' : 'Despesa operacional',
+    expense.cancelledAt ? 0 : expense.amount,
+    expense.amount,
   ]));
-  expenses.getColumn(4).numFmt = '"R$" #,##0.00;[Red]-"R$" #,##0.00';
+  [4, 10, 11].forEach((column) => { expenses.getColumn(column).numFmt = '"R$" #,##0.00;[Red]-"R$" #,##0.00'; });
 
   const movements = workbook.addWorksheet('Movimentações');
   formatRows(movements, ['Data', 'Tipo', 'Motivo', 'Valor', 'Status', 'Motivo do cancelamento'], data.movements.map((movement) => [

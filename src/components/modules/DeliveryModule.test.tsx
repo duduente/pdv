@@ -23,7 +23,7 @@ vi.mock('@/auth/AuthContext', () => ({
 }));
 vi.mock('@/lib/supabase', () => ({
   supabase: {
-    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { value: fixtures.values['menu-orders:store'] }, error: null }) }) }) }),
+    from: () => ({ select: () => ({ eq: (_field: string, key: string) => ({ maybeSingle: async () => ({ data: { value: fixtures.values[key] }, error: null }) }) }) }),
     channel: () => ({ on: () => ({ subscribe: () => ({}) }) }),
     removeChannel: vi.fn(),
   },
@@ -47,7 +47,7 @@ it('commits delivery payment, order status and employee commission together', as
     'menu-items:store': [{ id: 'p', name: 'Produto', price: 10, unitCost: 4 }],
     'menu-orders:store': [{
       id: 'order', establishmentId: 'store', channel: 'delivery', status: 'pending', deliveryStatus: 'dispatched',
-      orderType: 'pickup', customerName: 'Cliente', items: [{ productId: 'p', name: 'Produto', price: 10, quantity: 1 }],
+      orderType: 'pickup', customerName: 'Cliente', items: [{ productId: 'p', name: 'Produto', price: 10, unitCost: 2, quantity: 1 }],
       total: 10, createdAt: '2020-11-15T12:00:00',
     }],
   };

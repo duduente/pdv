@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { calculateProfitSummary } from './criticalFlows';
+import type { CashExpense, CashSale } from '@/types';
 import ExcelJS from 'exceljs';
 import { createEmployeeConsumptionWorkbook, createFinancialReportBackup, createFinancialReportWorkbook } from './reportExport';
 
@@ -59,6 +61,29 @@ describe('exportação de relatórios Excel', () => {
     expect(workbook.getWorksheet('Entregadores')).toBeUndefined();
     expect(workbook.getWorksheet('Resumo')?.getCell('A12').value).toBeNull();
     expect(workbook.getWorksheet('Vendas')).toBeDefined();
+  });
+
+  it('concilia o resumo com as linhas efetivas, mantendo os valores originais dos estornos', async () => {
+    const sale: CashSale = {
+      id: 'sale', establishmentId: 'store', sessionId: 'session', createdAt: '2026-11-09T12:00:00',
+      items: [{ productId: 'p', name: 'Produto', price: 100, quantity: 1, unitCost: 40 }],
+      total: 100, origin: 'produto_estoque', paymentMethod: 'pix', amountReceived: 100, change: 0,
+    };
+    const expense: CashExpense = {
+      id: 'stock', establishmentId: 'store', createdAt: sale.createdAt, description: 'Mercadoria',
+      category: 'Compras', amount: 40, paymentMethod: 'pix', recordedBy: 'Admin', inventoryPurchase: true,
+    };
+    const sales: CashSale[] = [sale, { ...sale, id: 'void', status: 'cancelled' }];
+    const expenses = [expense, { ...expense, id: 'void', inventoryPurchase: false, cancelledAt: sale.createdAt }];
+    const bytes = await createFinancialReportWorkbook({
+      ...report, sales, expenses, profit: calculateProfitSummary(sales, expenses),
+    });
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(bytes);
+    const cells = (name: string, keys: string[]) => keys.map((key) => workbook.getWorksheet(name)?.getCell(key).value);
+    expect(cells('Resumo', ['B5', 'B6', 'B7', 'B8', 'B9'])).toEqual([100, 40, 0, 60, 60]);
+    expect(cells('Vendas', ['F3', 'G3', 'H3', 'M3'])).toEqual([0, 0, 0, 100]);
+    expect(cells('Despesas', ['D2', 'J2', 'D3', 'J3', 'K3'])).toEqual([0, 40, 0, 0, 40]);
   });
 
   it('gera planilhas de resumo, vendas, despesas e entregadores', async () => {
