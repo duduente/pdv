@@ -4,6 +4,11 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { InventoryModule } from './InventoryModule';
 
+const fixtures = vi.hoisted(() => ({
+  products: [] as { id: string; name: string; category: string; price: number; stock: number; unit: string }[],
+  setProducts: vi.fn(),
+}));
+
 const movements = Array.from({ length: 15 }, (_, index) => ({
   id: `movement-${index}`,
   productName: `Produto histórico ${index}`,
@@ -19,8 +24,31 @@ vi.mock('@/i18n', () => ({ useLanguage: () => ({ t: (value: string) => value, la
 vi.mock('@/hooks/usePersistentState', () => ({
   PERSISTENT_STATE_ERROR_EVENT: 'app:persistent-state-error',
   syncPersistentState: vi.fn(),
-  usePersistentState: (key: string, initial: unknown) => [key === 'inventory-movements:store' ? movements : initial, vi.fn(), true, { key, value: initial }],
+  usePersistentState: (key: string, initial: unknown) => [
+    key === 'inventory-movements:store' ? movements : key === 'inventory:store' ? fixtures.products : initial,
+    key === 'inventory:store' ? fixtures.setProducts : vi.fn(),
+    true,
+    { key, value: initial },
+  ],
 }));
+
+it('keeps stock adjustments available from the responsive product listing', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  fixtures.products = [{ id: 'p', name: 'Produto teste', category: 'Geral', price: 10, stock: 5, unit: 'un' }];
+  fixtures.setProducts.mockClear();
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<InventoryModule />));
+  const add = container.querySelector<HTMLButtonElement>('[aria-label="Adicionar estoque para Produto teste"]');
+  expect(add).toBeTruthy();
+  await act(async () => add?.click());
+  expect(fixtures.setProducts).toHaveBeenCalledWith([expect.objectContaining({ id: 'p', stock: 6 })]);
+  expect(container.querySelector('[aria-label="Registrar saída de estoque para Produto teste"]')).toBeTruthy();
+  await act(async () => root.unmount());
+  container.remove();
+  fixtures.products = [];
+});
 
 it('allows navigating to older inventory movements and changing the page size', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });

@@ -64,6 +64,22 @@ async function openConfirmation(onDataChanged = vi.fn(), pageData = data) {
   return { container, cleanup: async () => { await act(async () => root.unmount()); container.remove(); } };
 }
 
+it('allows service selection using a labelled button and exposes its selected state', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<PublicBookingPage slug="teste" data={data} onDataChanged={vi.fn()} />));
+  const service = [...container.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('Corte teste'));
+  expect(service?.getAttribute('aria-pressed')).toBe('false');
+  expect([...container.querySelectorAll('button')].find((item) => item.textContent?.trim() === 'Continuar')?.disabled).toBe(true);
+  await act(async () => service?.click());
+  expect(service?.getAttribute('aria-pressed')).toBe('true');
+  expect([...container.querySelectorAll('button')].find((item) => item.textContent?.trim() === 'Continuar')?.disabled).toBe(false);
+  await act(async () => root.unmount());
+  container.remove();
+});
+
 it('sends the booking through the public function and prevents duplicate submission', async () => {
   let resolve!: (value: unknown) => void;
   fixtures.create.mockReturnValue(new Promise((done) => { resolve = done; }));

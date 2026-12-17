@@ -117,7 +117,7 @@ export function PaymentDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!savingRef.current) onOpenChange(next); }}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-h-[calc(100vh-2rem)] max-w-lg overflow-y-auto supports-[height:100dvh]:max-h-[calc(100dvh-2rem)]">
         <DialogHeader>
           <DialogTitle>{mode === 'receive' ? t('Receber pagamento') : t('Etapa 3 de 3 · Pagamento')}</DialogTitle>
           <DialogDescription>

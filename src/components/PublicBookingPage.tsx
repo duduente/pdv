@@ -154,8 +154,8 @@ export function PublicBookingPage({ slug, data, onDataChanged }: {
             <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white/20 text-lg font-bold text-white">
               {est.theme.logo ? <img src={est.theme.logo} alt={`Logo de ${est.name}`} className="h-full w-full rounded-lg object-cover" /> : est.name.charAt(0)}
             </div>
-            <div>
-              <p className="font-semibold leading-tight">{est.name}</p>
+            <div className="min-w-0">
+              <p className="break-words font-semibold leading-tight">{est.name}</p>
               <p className="text-xs text-white/80">{t('Agendamento Online')}</p>
             </div>
           </div>
@@ -175,8 +175,8 @@ export function PublicBookingPage({ slug, data, onDataChanged }: {
         {/* Progress */}
         <div className="mb-6 flex items-center justify-between rounded-2xl border bg-white px-4 py-4 shadow-sm sm:px-6">
           {STEPS.map((s, i) => (
-            <div key={s} className="flex items-center flex-1">
-              <div className="flex flex-col items-center gap-1">
+            <div key={s} className="flex min-w-0 flex-1 items-center">
+              <div className="flex min-w-0 flex-col items-center gap-1">
                 <div
                   className={cn(
                     'flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold transition-colors',
@@ -186,7 +186,7 @@ export function PublicBookingPage({ slug, data, onDataChanged }: {
                 >
                   {i < step ? <Check className="h-4 w-4" /> : i + 1}
                 </div>
-                <span className={cn('text-[10px] font-medium', i <= step ? '' : 'text-muted-foreground')}>
+                <span className={cn('break-words text-center text-[10px] font-medium', i <= step ? '' : 'text-muted-foreground')}>
                   {t(s)}
                 </span>
               </div>
@@ -203,30 +203,32 @@ export function PublicBookingPage({ slug, data, onDataChanged }: {
             <h2 className="mb-4 text-lg font-bold">{t('Escolha o serviço')}</h2>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {services.map((s) => (
-              <Card
+              <button
                 key={s.id}
+                type="button"
+                aria-pressed={selectedService?.id === s.id}
                 className={cn(
-                  'cursor-pointer border-2 p-5 transition-all hover:-translate-y-0.5 hover:shadow-md',
+                  'w-full rounded-2xl border-2 bg-white p-5 text-left text-card-foreground shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
                   selectedService?.id === s.id ? 'border-primary shadow-md' : 'border-transparent hover:border-muted'
                 )}
                 onClick={() => setSelectedService(s)}
               >
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="font-medium">{s.name}</p>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="break-words font-medium">{s.name}</p>
                     <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
                       <Clock className="h-3 w-3" />
                       {s.duration} min
                     </p>
                   </div>
-                  <div className="text-right">
+                  <div className="shrink-0 text-right">
                     <p className="font-bold" style={{ color: accent }}>{formatCurrency(s.price)}</p>
                     {selectedService?.id === s.id && (
                       <Check className="h-4 w-4 text-primary ml-auto mt-1" />
                     )}
                   </div>
                 </div>
-              </Card>
+              </button>
             ))}
             </div>
             {!services.length && <Card className="p-8 text-center text-sm text-muted-foreground">{t('Nenhum serviço disponível para agendamento.')}</Card>}
@@ -289,7 +291,7 @@ export function PublicBookingPage({ slug, data, onDataChanged }: {
               <div className="animate-fade-in">
                 <Label className="text-xs text-muted-foreground mb-2">{t('Horários disponíveis')}</Label>
                 {!slots.length && <p className="text-sm text-muted-foreground">{t('Nenhum horário disponível neste dia.')}</p>}
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
                   {slots.map((slot) => {
                     const taken = slotTaken(slot);
                     return (
@@ -422,7 +424,7 @@ function InfoRow({ icon: Icon, label, value }: { icon: typeof User; label: strin
     <div className="flex items-center gap-2 text-sm">
       <Icon className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
       <span className="text-muted-foreground">{label}:</span>
-      <span className="font-medium">{value}</span>
+      <span className="min-w-0 break-words font-medium">{value}</span>
     </div>
   );
 }

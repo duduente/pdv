@@ -22,11 +22,36 @@ vi.mock('@/hooks/usePersistentState', () => ({
   usePersistentState: (_key: string, initial: unknown) => [initial, vi.fn(), true],
 }));
 vi.mock('@/components/UserMenu', () => ({ UserMenu: () => null }));
-vi.mock('@/components/SupportChat', () => ({ SupportChat: () => null }));
+vi.mock('@/components/SupportChat', () => ({ SupportChat: () => <button type="button">Ajuda</button> }));
 vi.mock('./modules/CashRegisterModule', () => ({ CashRegisterModule: ({ mode }: { mode?: string }) => <div>{mode === 'reports' ? 'Relatório de caixa' : 'Operações do caixa'}</div> }));
 vi.mock('./modules/AppointmentModule', () => ({ AppointmentModule: () => null, AppointmentSettings: () => <div>Horários e serviços de agendamento</div>, ProfessionalRevenueTab: () => <div>Relatório por profissional</div> }));
 vi.mock('./modules/MyConsumptions', () => ({ MyConsumptions: () => <div>Consulta pessoal protegida</div> }));
 vi.mock('recharts', async (original) => ({ ...await original<typeof import('recharts')>(), ResponsiveContainer: () => <div data-testid="chart" /> }));
+
+it('collapses and reopens navigation without changing the selected view', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<MerchantPanel />));
+  const reports = container.querySelector<HTMLButtonElement>('button[title="Relatórios"]');
+  await act(async () => reports?.click());
+  const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="Recolher menu de navegação"]');
+  const help = [...container.querySelectorAll('button')].find((item) => item.textContent === 'Ajuda');
+  expect(toggle?.parentElement?.contains(help ?? null)).toBe(true);
+  expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+  await act(async () => toggle?.click());
+  expect(container.querySelector<HTMLElement>('#merchant-navigation')?.hidden).toBe(true);
+  expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+  expect(toggle?.getAttribute('aria-label')).toBe('Abrir menu de navegação');
+  expect(container.textContent).toContain('Relatório de caixa');
+  await act(async () => toggle?.click());
+  expect(container.querySelector<HTMLElement>('#merchant-navigation')?.hidden).toBe(false);
+  expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+  expect(container.textContent).toContain('Relatório de caixa');
+  await act(async () => root.unmount());
+  container.remove();
+});
 
 it('keeps charts out of the dashboard and exposes reports in separate navigation', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });

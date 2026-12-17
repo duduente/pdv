@@ -33,7 +33,7 @@ export function PublicStorefrontHero({
       }}
     >
       <div className={`flex min-h-52 flex-col justify-between gap-5 p-6 sm:min-h-60 sm:flex-row sm:items-end sm:p-9 ${customized ? 'text-white' : ''}`}>
-        <div className="max-w-2xl">
+        <div className="min-w-0 max-w-2xl break-words">
           <p
             className={`mb-2 text-sm font-semibold uppercase tracking-[0.18em] ${customized ? 'text-white/80' : ''}`}
             style={!customized ? { color: establishment.theme.accentColor } : undefined}
@@ -45,7 +45,7 @@ export function PublicStorefrontHero({
             {settings.tagline.trim() || t(subtitle)}
           </p>
         </div>
-        <span className={`w-fit rounded-full px-3 py-1.5 text-sm ${customized ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-600'}`}>
+        <span className={`max-w-full w-fit break-words rounded-full px-3 py-1.5 text-sm ${customized ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-600'}`}>
           {detail}
         </span>
       </div>
@@ -83,7 +83,7 @@ function SectionCard({ section }: { section: StorefrontSection }) {
   const mapUrl = section.mapsUrl && isSafeExternalUrl(section.mapsUrl) ? section.mapsUrl : '';
 
   return (
-    <section className="rounded-2xl border bg-white p-5 shadow-sm">
+    <section className="min-w-0 break-words rounded-2xl border bg-white p-5 shadow-sm">
       <h2 className="mb-2 font-semibold text-slate-900">{t(section.title)}</h2>
       {section.content && <p className="whitespace-pre-line text-sm leading-6 text-slate-600">{section.content}</p>}
       {section.type === 'location' && section.address && (

@@ -26,8 +26,11 @@ export function usePublicPage<T>(slug: string | undefined, loader: (slug: string
         if (!active) return;
         setState(result.status === 'ok' ? { kind: 'ok', data: result.data } : { kind: 'unavailable', status: result.status });
       })
-      .catch(() => {
-        if (active) setState((current) => (current.kind === 'ok' ? current : { kind: 'error' }));
+      .catch((error: unknown) => {
+        if (active) {
+          console.error('Falha ao carregar página pública:', error);
+          setState((current) => (current.kind === 'ok' ? current : { kind: 'error' }));
+        }
       });
     return () => { active = false; };
   }, [slug, attempt]);

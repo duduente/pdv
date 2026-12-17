@@ -91,13 +91,19 @@ describe('application routes', () => {
   });
 
   it('offers a retry when the data cannot be loaded', async () => {
-    fixtures.loadMenu.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(ok('Burger House'));
+    const error = new Error('Função do banco indisponível');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    fixtures.loadMenu.mockRejectedValueOnce(error).mockResolvedValueOnce(ok('Burger House'));
     const { container } = await renderAt('/cardapio/burger-house');
     expect(container.textContent).toContain('Não foi possível carregar a página');
+    expect(container.textContent).toContain('Não foi possível carregar os dados da loja.');
+    expect(container.textContent).not.toContain('Verifique sua conexão com a internet');
+    expect(log).toHaveBeenCalledWith('Falha ao carregar página pública:', error);
     const retry = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Tentar novamente');
     await act(async () => { retry?.click(); });
     await act(async () => { await Promise.resolve(); });
     expect(container.textContent).toContain('Cardápio de Burger House');
+    log.mockRestore();
   });
 
   it('keeps the panel behind the login', async () => {

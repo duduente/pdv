@@ -592,8 +592,8 @@ export function InventoryModule() {
           />
         </div>
         <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
+          <Table className="block xl:table">
+            <TableHeader className="sr-only xl:not-sr-only xl:table-header-group">
               <TableRow className="bg-muted/50">
                 <TableHead>{t('Produto')}</TableHead>
                 <TableHead>{t('Código de barras')}</TableHead>
@@ -605,23 +605,31 @@ export function InventoryModule() {
                 <TableHead className="text-right">{t('Ações')}</TableHead>
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className="block xl:table-row-group">
               {filtered.map((p) => (
-                <TableRow key={p.id} className="hover:bg-muted/30 transition-colors">
-                  <TableCell className="font-medium">
+                <TableRow key={p.id} className="block p-3 transition-colors hover:bg-muted/30 xl:table-row xl:p-0">
+                  <TableCell className="block px-0 py-2 font-medium xl:table-cell xl:px-3 xl:py-3">
                     <div className="flex items-center gap-2">
                       {p.image && (
-                        <img src={p.image} alt={p.name} className="h-8 w-8 rounded object-cover" />
+                        <img src={p.image} alt={p.name} className="h-8 w-8 shrink-0 rounded object-cover" />
                       )}
-                      {p.name}
+                      <span className="min-w-0 break-words">{p.name}</span>
                     </div>
                   </TableCell>
-                  <TableCell className="font-mono text-xs">{p.barcode || '—'}</TableCell>
-                  <TableCell>
+                  <TableCell className="block px-0 py-2 text-xs xl:table-cell xl:px-3 xl:py-3">
+                    <span className="mb-1 block font-sans text-xs text-muted-foreground xl:hidden">{t('Código de barras')}</span>
+                    <span className="break-all font-mono">{p.barcode || '—'}</span>
+                  </TableCell>
+                  <TableCell className="block px-0 py-2 xl:table-cell xl:px-3 xl:py-3">
+                    <span className="mb-1 block text-xs text-muted-foreground xl:hidden">{t('Categoria')}</span>
                     <Badge variant="secondary">{p.category}</Badge>
                   </TableCell>
-                  <TableCell className="font-mono">{formatCurrency(p.price)}</TableCell>
-                  <TableCell>
+                  <TableCell className="block px-0 py-2 xl:table-cell xl:px-3 xl:py-3">
+                    <span className="mb-1 block text-xs text-muted-foreground xl:hidden">{t('Preço')}</span>
+                    <span className="font-mono">{formatCurrency(p.price)}</span>
+                  </TableCell>
+                  <TableCell className="block px-0 py-2 xl:table-cell xl:px-3 xl:py-3">
+                    <span className="mb-1 block text-xs text-muted-foreground xl:hidden">{t('Custo unitário')}</span>
                     <CurrencyInput
                       aria-label={`${t('Custo unitário para')} ${p.name}`}
                       placeholder={t('Não informado')}
@@ -634,8 +642,9 @@ export function InventoryModule() {
                       className="w-28"
                     />
                   </TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-2">
+                  <TableCell className="block px-0 py-2 xl:table-cell xl:px-3 xl:py-3">
+                    <span className="mb-1 block text-xs text-muted-foreground xl:hidden">{t('Estoque')}</span>
+                    <div className="flex flex-wrap items-center gap-2 xl:flex-nowrap">
                       <Button variant="outline" size="icon" aria-label={`${t('Registrar saída de estoque para')} ${p.name}`} className="h-7 w-7" onClick={() => {
                         setStockDecreaseProductId(p.id);
                         setStockDecreaseReason('');
@@ -654,7 +663,7 @@ export function InventoryModule() {
                       <span className={`min-w-16 text-center font-medium ${p.stock <= thresholdFor(p) ? 'text-amber-600' : ''}`}>
                         {p.stock} {p.unit}
                       </span>
-                      <Button variant="outline" size="icon" className="h-7 w-7" onClick={() => adjustStock(p.id, 1)}>
+                      <Button variant="outline" size="icon" aria-label={`${t('Adicionar estoque para')} ${p.name}`} className="h-7 w-7" onClick={() => adjustStock(p.id, 1)}>
                         <Plus className="h-3 w-3" />
                       </Button>
                       {p.stock <= thresholdFor(p) && (
@@ -665,7 +674,8 @@ export function InventoryModule() {
                       )}
                     </div>
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="block px-0 py-2 xl:table-cell xl:px-3 xl:py-3">
+                    <span className="mb-1 block text-xs text-muted-foreground xl:hidden">{t('Alerta abaixo de')}</span>
                     <Input
                       type="number"
                       min="0"
@@ -680,8 +690,8 @@ export function InventoryModule() {
                       className="w-24"
                     />
                   </TableCell>
-                  <TableCell className="text-right">
-                    <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => removeProduct(p.id)}>
+                  <TableCell className="block px-0 py-2 text-right xl:table-cell xl:px-3 xl:py-3">
+                    <Button variant="ghost" size="icon" aria-label={`${t('Excluir produto')} ${p.name}`} className="h-8 w-8 text-destructive" onClick={() => removeProduct(p.id)}>
                       <Trash2 className="h-4 w-4" />
                     </Button>
                   </TableCell>

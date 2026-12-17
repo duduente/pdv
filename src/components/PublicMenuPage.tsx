@@ -222,7 +222,7 @@ export function PublicMenuPage({ slug, data, onDataChanged }: {
               {est.theme.logo ? <img src={est.theme.logo} alt={`Logo de ${est.name}`} className="h-full w-full rounded-lg object-cover" /> : est.name.charAt(0)}
             </div>
             <div className="min-w-0">
-              <p className="font-semibold leading-tight">{est.name}</p>
+              <p className="break-words font-semibold leading-tight">{est.name}</p>
               <p className="text-xs text-white/80">{t('Cardápio digital · peça online')}</p>
             </div>
           </div>
@@ -241,7 +241,7 @@ export function PublicMenuPage({ slug, data, onDataChanged }: {
         </section>
 
         {/* Category tabs */}
-        <div className="sticky top-[65px] z-10 -mx-4 bg-slate-50/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
+        <div className="-mx-4 bg-slate-50/95 px-4 py-3 sm:sticky sm:top-[65px] sm:z-10 sm:-mx-6 sm:px-6 sm:backdrop-blur lg:-mx-8 lg:px-8">
           <div className="flex gap-2 overflow-x-auto scrollbar-thin">
             <CatButton label={t('Todos')} active={activeCat === 'all'} onClick={() => setActiveCat('all')} accent={accent} />
             {menuCategories.map((c) => (
@@ -266,8 +266,8 @@ export function PublicMenuPage({ slug, data, onDataChanged }: {
                 </div>
                 <div className="flex flex-1 flex-col p-4">
                   <div className="flex-1">
-                    <p className="text-base font-semibold text-slate-900">{item.name}</p>
-                    {item.description && <p className="mt-1.5 line-clamp-2 min-h-10 text-sm leading-5 text-slate-500">{item.description}</p>}
+                    <p className="break-words text-base font-semibold text-slate-900">{item.name}</p>
+                    {item.description && <p className="mt-1.5 break-words text-sm leading-5 text-slate-500">{item.description}</p>}
                   </div>
                   <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-3">
                     <span className="text-lg font-bold" style={{ color: accent }}>{formatCurrency(item.price)}</span>
@@ -338,9 +338,9 @@ export function PublicMenuPage({ slug, data, onDataChanged }: {
               )}
               {cartItems.map((item) => (
                 <div key={item.id} className="flex items-center gap-3 rounded-lg border p-2">
-                  <img src={item.image} alt={item.name} className="h-14 w-14 rounded-lg object-cover" />
-                  <div className="flex-1">
-                    <p className="text-sm font-medium">{item.name}</p>
+                  <img src={item.image} alt={item.name} className="h-14 w-14 shrink-0 rounded-lg object-cover" />
+                  <div className="min-w-0 flex-1">
+                    <p className="break-words text-sm font-medium">{item.name}</p>
                     <p className="text-xs text-muted-foreground">{formatCurrency(item.price)}</p>
                     <div className="flex items-center gap-2 mt-1">
                       <Button variant="outline" size="icon" className="h-7 w-7" onClick={() => updateQty(item.id, -1)}>
@@ -386,16 +386,16 @@ export function PublicMenuPage({ slug, data, onDataChanged }: {
       {checkoutOpen && (
         <div className="fixed inset-0 z-40 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/50 animate-fade-in" onClick={() => setCheckoutOpen(false)} />
-          <Card className="relative max-w-md w-full p-6 animate-scale-in">
+          <Card className="relative max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto p-4 sm:p-6 animate-scale-in">
             <h2 className="text-lg font-bold mb-4 flex items-center gap-2">
               <UtensilsCrossed className="h-5 w-5" style={{ color: accent }} />
               {t('Confirmar Pedido')}
             </h2>
             <div className="space-y-2 mb-4">
               {cartItems.map((item) => (
-                <div key={item.id} className="flex items-center justify-between text-sm">
-                  <span>{item.quantity}x {item.name}</span>
-                  <span className="font-medium">{formatCurrency(item.price * item.quantity)}</span>
+                <div key={item.id} className="flex items-center justify-between gap-3 text-sm">
+                  <span className="min-w-0 break-words">{item.quantity}x {item.name}</span>
+                  <span className="shrink-0 font-medium">{formatCurrency(item.price * item.quantity)}</span>
                 </div>
               ))}
               <div className="flex items-center justify-between border-t pt-2 mt-2 text-sm"><span>{t('Entrega')}</span><span>{formatCurrency(deliverySettings.deliveryFee)}</span></div>
@@ -407,7 +407,7 @@ export function PublicMenuPage({ slug, data, onDataChanged }: {
             <p className="text-sm text-muted-foreground mb-4">
               {t('Informe seus dados para enviar o pedido à loja')} <strong>{est.name}</strong>.
             </p>
-            <div className="mb-4 grid max-h-[45vh] gap-3 overflow-y-auto sm:grid-cols-2">
+            <div className="mb-4 grid gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-sm font-medium">{t('Nome')}<Input autoComplete="name" value={customerName} onChange={(event) => setCustomerName(event.target.value)} /></label>
               <label className="space-y-1 text-sm font-medium">{t('Telefone')}<Input autoComplete="tel" value={phone} onChange={(event) => setPhone(event.target.value)} /></label>
               <label className="space-y-1 text-sm font-medium">CEP<Input autoComplete="postal-code" inputMode="numeric" value={postalCode} onChange={(event) => void searchPostalCode(event.target.value)} placeholder="00000-000" /></label>
@@ -416,7 +416,7 @@ export function PublicMenuPage({ slug, data, onDataChanged }: {
               {lookingUpPostalCode && <p className="text-xs text-muted-foreground sm:col-span-2">{t('Buscando endereço pelo CEP...')}</p>}
               <p className="text-sm text-muted-foreground sm:col-span-2">{t('Informe uma ou mais formas de pagamento e os respectivos valores antes de enviar.')}</p>
             </div>
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-3">
               <Button variant="outline" className="flex-1" onClick={() => setCheckoutOpen(false)}>
                 {t('Voltar')}
               </Button>

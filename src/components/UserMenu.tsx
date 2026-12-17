@@ -3,14 +3,13 @@ import { useTheme } from 'next-themes';
 import { useApp } from '@/store';
 import { useAuth } from '@/auth/AuthContext';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
 import { useLanguage } from '@/i18n';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 
-export function UserMenu({ className }: { className?: string }) {
+export function UserMenu() {
   const { user, logout } = useAuth();
   const { currentProfile, establishments, setProfile } = useApp();
   const { theme, setTheme } = useTheme();
@@ -21,12 +20,11 @@ export function UserMenu({ className }: { className?: string }) {
   return (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" className={cn('h-auto w-full justify-start gap-3 rounded-lg border border-border/70 bg-background p-3 text-left hover:bg-muted max-md:justify-center max-md:border-transparent max-md:bg-transparent max-md:px-1', className)} aria-label={t('Abrir menu do usuário')}>
+          <Button variant="ghost" size="icon" className="shrink-0 rounded-lg" aria-label={t('Abrir menu do usuário')} title={t('Abrir menu do usuário')}>
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><UserRound className="h-4 w-4" /></span>
-            <span className="min-w-0 flex-1 max-md:hidden"><span className="block truncate text-sm font-semibold">{user.displayName}</span><span className="block truncate text-xs text-muted-foreground">{user.role === 'super-admin' ? 'Super Admin' : `@${user.username}`}</span></span>
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" side="top" className="mb-2 w-72">
+        <DropdownMenuContent align="end" side="bottom" className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto">
           <DropdownMenuLabel>
             <p className="truncate text-sm font-semibold">{user.displayName}</p>
             <p className="text-xs font-normal text-muted-foreground">{user.role === 'super-admin' ? 'Super Admin' : `@${user.username}`}</p>

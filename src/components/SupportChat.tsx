@@ -235,9 +235,9 @@ export function SupportChat({ establishmentId, establishmentName }: {
   };
 
   return (
-    <div className="fixed bottom-5 right-5 z-40">
+    <div className="relative z-40 flex shrink-0 justify-end">
       {open && (
-        <Card className="mb-3 flex h-[min(34rem,calc(100vh-7rem))] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden shadow-xl">
+        <Card className="absolute right-0 top-full mt-2 flex h-[min(34rem,calc(100vh-7rem))] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden shadow-xl supports-[height:100dvh]:h-[min(34rem,calc(100dvh-7rem))]">
           <div className="flex items-center justify-between border-b p-4">
             <div className="flex items-center gap-2">
               {showHistory ? <History className="h-5 w-5 text-primary" /> : isHuman ? <Headphones className="h-5 w-5 text-primary" /> : <Sparkles className="h-5 w-5 text-primary" />}
@@ -362,7 +362,7 @@ export function SupportChat({ establishmentId, establishmentName }: {
           )}
         </Card>
       )}
-      <Button type="button" className="h-12 rounded-full px-5 shadow-lg" onClick={() => setOpen((value) => !value)}>
+      <Button type="button" className="h-9 rounded-full px-4" onClick={() => setOpen((value) => !value)}>
         {open ? <X className="mr-2 h-4 w-4" /> : <MessageCircle className="mr-2 h-4 w-4" />}
         {open ? 'Fechar' : 'Ajuda'}
       </Button>

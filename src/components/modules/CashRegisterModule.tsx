@@ -1157,10 +1157,10 @@ function MovementsTab({
       <Card className="space-y-4 p-5">
         <div><h2 className="font-semibold">{type === 'expense' ? 'Nova despesa' : 'Nova movimentação'}</h2><p className="text-sm text-muted-foreground">Registre custos operacionais e movimentações do caixa.</p></div>
         {type !== 'expense' && !session && <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-900">Abra uma sessão para registrar movimentações.</p>}
-        <div className="grid grid-cols-3 gap-2">
-          <Button type="button" size="sm" variant={type === 'supply' ? 'default' : 'outline'} onClick={() => setType('supply')}><ArrowDownCircle className="mr-1 h-4 w-4" />Suprimento</Button>
-          <Button type="button" size="sm" variant={type === 'withdrawal' ? 'default' : 'outline'} onClick={() => setType('withdrawal')}><ArrowUpCircle className="mr-1 h-4 w-4" />Sangria</Button>
-          <Button type="button" size="sm" variant={type === 'expense' ? 'default' : 'outline'} onClick={() => setType('expense')}><DollarSign className="mr-1 h-4 w-4" />Despesa</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" className="flex-1" variant={type === 'supply' ? 'default' : 'outline'} onClick={() => setType('supply')}><ArrowDownCircle className="mr-1 h-4 w-4" />Suprimento</Button>
+          <Button type="button" size="sm" className="flex-1" variant={type === 'withdrawal' ? 'default' : 'outline'} onClick={() => setType('withdrawal')}><ArrowUpCircle className="mr-1 h-4 w-4" />Sangria</Button>
+          <Button type="button" size="sm" className="flex-1" variant={type === 'expense' ? 'default' : 'outline'} onClick={() => setType('expense')}><DollarSign className="mr-1 h-4 w-4" />Despesa</Button>
         </div>
         <label className="block space-y-1 text-sm font-medium">Valor (R$)<CurrencyInput value={Number(amount) || 0} onValueChange={(value) => setAmount(value === null ? '' : String(value))} /></label>
         <label className="block space-y-1 text-sm font-medium">{type === 'expense' ? 'Descrição' : 'Motivo'}<Input value={note} onChange={(event) => setNote(event.target.value)} placeholder={type === 'expense' ? 'Ex.: conta de energia' : 'Ex.: reforço de troco'} /></label>

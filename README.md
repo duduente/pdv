@@ -2,6 +2,10 @@
 
 [![Open in Bolt](https://bolt.new/static/open-in-bolt.svg)](https://bolt.new/~/sb1-gshzyhmc)
 
+No painel da loja, use a seta acima do conteúdo para recolher ou abrir o menu lateral de módulos, tanto no celular quanto no computador.
+O botão **Ajuda** fica na mesma barra, acima do conteúdo, para não encobrir as ações da página.
+O ícone de usuário no cabeçalho abre a troca de loja e de tema, mesmo com o menu lateral recolhido.
+
 ## Relatórios de lucro
 
 Cadastre o custo unitário no Estoque ou no Cardápio. O PDV grava o custo na confirmação do pagamento, inclusive em comandas, delivery e retirada. Alterações posteriores no cadastro não recalculam vendas antigas. O custo do cardápio é informado por item, sem somar os ingredientes da ficha técnica. Serviços de agendamento têm CMV zero. Em lançamentos manuais, marque **Serviço ou item sem CMV** quando o custo não se aplica. Caso contrário, a linha sem custo deixa a estimativa parcial.

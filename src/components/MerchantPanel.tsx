@@ -2,13 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import {
   CalendarClock, UtensilsCrossed, Calculator, Package,
   Settings, Home, ExternalLink, Check,
-  Upload, ClipboardList, Bike, WalletCards, Users, BarChart3, X,
+  Upload, ClipboardList, Bike, WalletCards, Users, BarChart3, X, ChevronLeft, ChevronRight,
 } from 'lucide-react';
 import { useApp } from '@/store';
 import { buildPublicUrl, openPublicPage } from '@/lib/publicLinks';
 import { CopyPublicLinkButton } from '@/components/public/CopyPublicLinkButton';
 import { useAuth } from '@/auth/AuthContext';
-import { UserMenu } from '@/components/UserMenu';
 import { supabase } from '@/lib/supabase';
 import { appointments as initialAppointments, MODULE_LABELS, formatCurrency } from '@/mockData';
 import { PERSISTENT_STATE_ERROR_EVENT, usePersistentState } from '@/hooks/usePersistentState';
@@ -78,6 +77,7 @@ export function MerchantPanel() {
   const { t } = useLanguage();
   const establishmentId = selectedEstablishment?.id ?? 'default';
   const [view, setView] = useState<MerchantView>('dashboard');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [storageFailure, setStorageFailure] = useState('');
   useEffect(() => {
     const handleError = (event: Event) => {
@@ -136,7 +136,7 @@ export function MerchantPanel() {
   const canShareMenu = est.modules.cardapio && est.modules.delivery && canAccessModule('cardapio');
 
   return (
-    <div className="flex h-[calc(100vh-3.5rem)] min-h-0 overflow-hidden">
+    <div className="flex h-[calc(100vh-3.5rem)] min-h-0 overflow-hidden supports-[height:100dvh]:h-[calc(100dvh-3.5rem)]">
       {storageFailure && <div role="alertdialog" aria-modal="true" className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4">
         <Card className="max-w-lg space-y-3 p-6">
           <h2 className="text-lg font-semibold">Não foi possível confirmar os dados</h2>
@@ -146,7 +146,7 @@ export function MerchantPanel() {
         </Card>
       </div>}
       {/* Sidebar */}
-      <aside className="flex h-full min-h-0 w-16 shrink-0 flex-col border-r border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900 md:w-64">
+      <aside id="merchant-navigation" hidden={!sidebarOpen} className={cn('flex h-full min-h-0 w-16 shrink-0 flex-col border-r border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900 md:w-64', !sidebarOpen && 'hidden')}>
         <div className="border-b border-border/70 p-3 md:p-5">
           <div className="flex items-center gap-3">
             <div
@@ -220,12 +220,28 @@ export function MerchantPanel() {
             </Button>
           )}
         </div>
-        <div className="shrink-0 border-t border-border/70 p-1.5 md:p-3"><UserMenu /></div>
       </aside>
 
       {/* Main content */}
-      <main className="scrollbar-thin min-w-0 flex-1 overflow-y-auto bg-background">
-        <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8 animate-fade-in">
+      <div className="flex min-w-0 flex-1 flex-col bg-background">
+        <div className="flex items-center justify-between border-b border-border/70 px-2 py-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-9 w-9"
+            aria-label={t(sidebarOpen ? 'Recolher menu de navegação' : 'Abrir menu de navegação')}
+            title={t(sidebarOpen ? 'Recolher menu de navegação' : 'Abrir menu de navegação')}
+            aria-expanded={sidebarOpen}
+            aria-controls="merchant-navigation"
+            onClick={() => setSidebarOpen((open) => !open)}
+          >
+            {sidebarOpen ? <ChevronLeft className="h-5 w-5" /> : <ChevronRight className="h-5 w-5" />}
+          </Button>
+          <SupportChat key={`${est.id}:${user?.id ?? ''}`} establishmentId={est.id} establishmentName={est.name} />
+        </div>
+      <main className="scrollbar-thin min-h-0 min-w-0 flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-7xl px-3 py-5 sm:px-6 sm:py-8 lg:px-8 animate-fade-in">
           {view === 'dashboard' && canViewDashboard && <DashboardView />}
           {view === 'reports' && canViewReports && <div className="space-y-6">
             <div><h1 className="text-2xl font-bold">Relatórios</h1><p className="text-muted-foreground">Consulte os resultados por assunto.</p></div>
@@ -258,7 +274,7 @@ export function MerchantPanel() {
           )}
         </div>
       </main>
-      <SupportChat key={`${est.id}:${user?.id ?? ''}`} establishmentId={est.id} establishmentName={est.name} />
+      </div>
     </div>
   );
 

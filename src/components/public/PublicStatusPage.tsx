@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { CalendarX2, Loader2, SearchX, Store, WifiOff } from 'lucide-react';
+import { AlertCircle, CalendarX2, Loader2, SearchX, Store } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { LanguageSelector } from '@/components/LanguageSelector';
@@ -26,8 +26,8 @@ const CONTENT: Record<Exclude<PublicPageStatus, 'loading'>, { title: string; des
   },
   error: {
     title: 'Não foi possível carregar a página',
-    description: 'Verifique sua conexão com a internet e tente novamente.',
-    icon: WifiOff,
+    description: 'Não foi possível carregar os dados da loja. Tente novamente em instantes.',
+    icon: AlertCircle,
   },
   page_not_found: {
     title: 'Página não encontrada',
