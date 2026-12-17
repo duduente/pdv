@@ -45,7 +45,13 @@ it('collapses and reopens navigation without changing the selected view', async 
   expect(toggle?.getAttribute('aria-expanded')).toBe('false');
   expect(toggle?.getAttribute('aria-label')).toBe('Abrir menu de navegação');
   expect(container.textContent).toContain('Relatório de caixa');
+  vi.stubGlobal('innerWidth', 375);
+  vi.stubGlobal('scrollY', 300);
+  const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   await act(async () => toggle?.click());
+  expect(scroll).toHaveBeenCalledWith({ top: 0 });
+  scroll.mockRestore();
+  vi.unstubAllGlobals();
   expect(container.querySelector<HTMLElement>('#merchant-navigation')?.hidden).toBe(false);
   expect(toggle?.getAttribute('aria-expanded')).toBe('true');
   expect(container.textContent).toContain('Relatório de caixa');

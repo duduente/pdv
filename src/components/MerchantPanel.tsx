@@ -136,7 +136,7 @@ export function MerchantPanel() {
   const canShareMenu = est.modules.cardapio && est.modules.delivery && canAccessModule('cardapio');
 
   return (
-    <div className="flex h-[calc(100vh-3.5rem)] min-h-0 overflow-hidden supports-[height:100dvh]:h-[calc(100dvh-3.5rem)]">
+    <div className="flex min-h-[calc(100vh-3.5rem)] supports-[height:100dvh]:min-h-[calc(100dvh-3.5rem)] md:h-[calc(100vh-3.5rem)] md:min-h-0 md:overflow-hidden md:supports-[height:100dvh]:h-[calc(100dvh-3.5rem)]">
       {storageFailure && <div role="alertdialog" aria-modal="true" className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4">
         <Card className="max-w-lg space-y-3 p-6">
           <h2 className="text-lg font-semibold">Não foi possível confirmar os dados</h2>
@@ -146,7 +146,7 @@ export function MerchantPanel() {
         </Card>
       </div>}
       {/* Sidebar */}
-      <aside id="merchant-navigation" hidden={!sidebarOpen} className={cn('flex h-full min-h-0 w-16 shrink-0 flex-col border-r border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900 md:w-64', !sidebarOpen && 'hidden')}>
+      <aside id="merchant-navigation" hidden={!sidebarOpen} className={cn('flex min-h-0 w-16 shrink-0 flex-col border-r border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900 md:h-full md:w-64', !sidebarOpen && 'hidden')}>
         <div className="border-b border-border/70 p-3 md:p-5">
           <div className="flex items-center gap-3">
             <div
@@ -161,7 +161,7 @@ export function MerchantPanel() {
           </div>
         </div>
 
-        <nav className="scrollbar-thin min-h-0 flex-1 space-y-1 overflow-y-auto p-2 md:p-3">
+        <nav className="scrollbar-thin min-h-0 flex-1 space-y-1 p-2 md:overflow-y-auto md:p-3">
           {canViewDashboard && <SidebarItem
             icon={Home}
             label={t('Dashboard')}
@@ -224,7 +224,7 @@ export function MerchantPanel() {
 
       {/* Main content */}
       <div className="flex min-w-0 flex-1 flex-col bg-background">
-        <div className="flex items-center justify-between border-b border-border/70 px-2 py-1">
+        <div className="sticky top-14 z-20 flex items-center justify-between border-b border-border/70 bg-background px-2 py-1 md:static">
           <Button
             type="button"
             variant="ghost"
@@ -234,13 +234,16 @@ export function MerchantPanel() {
             title={t(sidebarOpen ? 'Recolher menu de navegação' : 'Abrir menu de navegação')}
             aria-expanded={sidebarOpen}
             aria-controls="merchant-navigation"
-            onClick={() => setSidebarOpen((open) => !open)}
+            onClick={() => {
+              if (!sidebarOpen && window.innerWidth < 768 && window.scrollY > 0) window.scrollTo({ top: 0 });
+              setSidebarOpen((open) => !open);
+            }}
           >
             {sidebarOpen ? <ChevronLeft className="h-5 w-5" /> : <ChevronRight className="h-5 w-5" />}
           </Button>
           <SupportChat key={`${est.id}:${user?.id ?? ''}`} establishmentId={est.id} establishmentName={est.name} />
         </div>
-      <main className="scrollbar-thin min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <main className="scrollbar-thin min-h-0 min-w-0 flex-1 md:overflow-y-auto">
         <div className="mx-auto w-full max-w-7xl px-3 py-5 sm:px-6 sm:py-8 lg:px-8 animate-fade-in">
           {view === 'dashboard' && canViewDashboard && <DashboardView />}
           {view === 'reports' && canViewReports && <div className="space-y-6">

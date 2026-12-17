@@ -23,7 +23,7 @@ function AppContent() {
   const isAdmin = screen === 'admin' && user?.role === 'super-admin';
 
   return (
-    <div className="app-shell min-h-screen bg-background">
+    <div className="app-shell min-h-screen bg-background supports-[height:100dvh]:min-h-[100dvh]">
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/85 dark:border-slate-800 dark:bg-slate-950/95 dark:supports-[backdrop-filter]:bg-slate-950/85">
         <div className="flex h-14 items-center gap-2 px-3 sm:px-6 lg:px-8">
           <div className="flex shrink-0 items-center gap-2.5">
@@ -42,18 +42,18 @@ function AppContent() {
       </header>
 
       {isAdmin ? (
-        <div className="flex h-[calc(100vh-3.5rem)] min-h-0 overflow-hidden supports-[height:100dvh]:h-[calc(100dvh-3.5rem)]">
-          <aside id="admin-navigation" hidden={!adminSidebarOpen} className={cn('flex h-full min-h-0 w-14 shrink-0 flex-col border-r border-slate-200/80 bg-white p-1.5 dark:border-slate-800 dark:bg-slate-900 sm:w-16 md:w-64 md:p-4', !adminSidebarOpen && 'hidden')}>
+        <div className="flex min-h-[calc(100vh-3.5rem)] supports-[height:100dvh]:min-h-[calc(100dvh-3.5rem)] md:h-[calc(100vh-3.5rem)] md:min-h-0 md:overflow-hidden md:supports-[height:100dvh]:h-[calc(100dvh-3.5rem)]">
+          <aside id="admin-navigation" hidden={!adminSidebarOpen} className={cn('flex min-h-0 w-14 shrink-0 flex-col border-r border-slate-200/80 bg-white p-1.5 dark:border-slate-800 dark:bg-slate-900 sm:w-16 md:h-full md:w-64 md:p-4', !adminSidebarOpen && 'hidden')}>
             <div className="mb-6 hidden px-2 pt-2 md:block">
               <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t('Administração')}</p>
               <p className="mt-1 text-sm text-muted-foreground">{t('Visão geral do sistema')}</p>
             </div>
-            <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto">
+            <nav className="min-h-0 flex-1 space-y-1 md:overflow-y-auto">
               <div title={t('Painel geral')} className="flex items-center justify-center gap-3 rounded-lg bg-primary/10 px-2 py-2.5 text-sm font-medium text-primary md:justify-start md:px-3"><Layers className="h-4 w-4 shrink-0" /><span className="hidden md:block">{t('Painel geral')}</span></div>
             </nav>
           </aside>
           <div className="flex min-w-0 flex-1 flex-col">
-            <div className="border-b border-border/70 px-2 py-1">
+            <div className="sticky top-14 z-20 border-b border-border/70 bg-background px-2 py-1 md:static">
               <Button
                 type="button"
                 variant="ghost"
@@ -63,12 +63,15 @@ function AppContent() {
                 title={t(adminSidebarOpen ? 'Recolher menu de navegação' : 'Abrir menu de navegação')}
                 aria-expanded={adminSidebarOpen}
                 aria-controls="admin-navigation"
-                onClick={() => setAdminSidebarOpen((open) => !open)}
+                onClick={() => {
+                  if (!adminSidebarOpen && window.innerWidth < 768 && window.scrollY > 0) window.scrollTo({ top: 0 });
+                  setAdminSidebarOpen((open) => !open);
+                }}
               >
                 {adminSidebarOpen ? <ChevronLeft className="h-5 w-5" /> : <ChevronRight className="h-5 w-5" />}
               </Button>
             </div>
-            <main className="min-h-0 min-w-0 flex-1 overflow-y-auto"><SuperAdminPanel /></main>
+            <main className="min-h-0 min-w-0 flex-1 md:overflow-y-auto"><SuperAdminPanel /></main>
           </div>
         </div>
       ) : (

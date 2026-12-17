@@ -59,7 +59,13 @@ it('keeps the user menu available while the admin sidebar is collapsed', async (
   await act(async () => dark?.click());
   expect(fixtures.setTheme).toHaveBeenCalledWith('dark');
 
+  vi.stubGlobal('innerWidth', 375);
+  vi.stubGlobal('scrollY', 300);
+  const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   await act(async () => toggle?.click());
+  expect(scroll).toHaveBeenCalledWith({ top: 0 });
+  scroll.mockRestore();
+  vi.unstubAllGlobals();
   expect(container.querySelector<HTMLElement>('#admin-navigation')?.hidden).toBe(false);
   expect(toggle?.getAttribute('aria-expanded')).toBe('true');
   await act(async () => root.unmount());
