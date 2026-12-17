@@ -179,7 +179,7 @@ function fromConversationRow(row: Record<string, unknown>, messages: SupportMess
     id: String(row.id),
     establishmentId: String(row.establishment_id),
     establishmentName: String(row.establishment_name),
-    userId: String(row.user_id),
+    userId: row.user_id ? String(row.user_id) : '',
     userName: String(row.user_name),
     humanRequestedAt: row.human_requested_at ? String(row.human_requested_at) : null,
     adminSeenAt: row.admin_seen_at ? String(row.admin_seen_at) : null,

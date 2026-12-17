@@ -58,7 +58,7 @@ it('confirms removal of store access separately from deleting an account', async
   expect(remove).toBeTruthy();
   await act(async () => remove?.click());
   expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('loja');
-  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('a conta também será excluída');
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('A conta não é excluída');
   const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === text);
   await act(async () => button('Cancelar')?.click());
   expect(fixtures.deleteStoreUser).not.toHaveBeenCalled();
@@ -66,6 +66,34 @@ it('confirms removal of store access separately from deleting an account', async
   await act(async () => button('Remover acesso')?.click());
   expect(fixtures.deleteStoreUser).toHaveBeenCalledOnce();
   expect(fixtures.deleteStoreUser).toHaveBeenCalledWith('user-1', 'store');
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+it('does not offer removal for owners or users the manager cannot remove', async () => {
+  fixtures.listStoreUsers.mockResolvedValue([
+    {
+      id: 'owner-1', username: 'dono', displayName: 'Dono', role: 'merchant', establishmentIds: ['store'],
+      establishmentPermissions: { store: ['*'] }, removable: false,
+    },
+    {
+      id: 'peer-1', username: 'gerente', displayName: 'Gerente', role: 'merchant', establishmentIds: ['store'],
+      establishmentPermissions: { store: ['manage-users'] }, removable: false,
+    },
+    {
+      id: 'sub-1', username: 'atendente', displayName: 'Atendente', role: 'merchant', establishmentIds: ['store'],
+      establishmentPermissions: { store: ['dashboard'] }, removable: true,
+    },
+  ]);
+  const establishment = { id: 'store', name: 'Loja', modules: {} } as Parameters<typeof StoreUserManagement>[0]['establishment'];
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<StoreUserManagement establishment={establishment} />));
+  expect(container.textContent).toContain('Responsável');
+  expect(container.querySelector('[aria-label="Remover dono"]')).toBeNull();
+  expect(container.querySelector('[aria-label="Remover gerente"]')).toBeNull();
+  expect(container.querySelector('[aria-label="Remover atendente"]')).toBeTruthy();
   await act(async () => root.unmount());
   container.remove();
 });
